@@ -1,10 +1,10 @@
 ---
 seo_title: "ELF3 Sonic 全身遥操作：安装、校准与安全退出"
 description: "在 ELF3 上部署 Sonic 全身遥操作，查阅机器人端依赖、PICO 体感追踪器校准、XRoboToolkit 网络配置与动作跟随流程。了解运行环境、安全注意事项及退出步骤后再进行真机调试。"
-title: Sonic 全身遥操
+title: Sonic 真机/仿真遥操
 ---
 
-# Sonic 全身遥操
+# Sonic 真机/仿真遥操
 
 本文档介绍如何在 ELF3 上部署和使用 Sonic 全身遥操功能，包括机器人端依赖安装、PICO 体感追踪器校准、XRoboToolkit 网络配置，以及全身动作跟随和退出流程。
 
