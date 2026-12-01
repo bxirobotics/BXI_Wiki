@@ -1,6 +1,6 @@
 ---
 seo_title: "BXI MIT Motor Reply Frames and AUX Polling"
-description: "Decode BXI MIT replies, distinguish 11-item and 13-item AUX cycles, and use AUX switch frames, encoder position feedback and status words in the 1.5 series."
+description: "Decode BXI MIT replies, distinguish 11-item and 16-item AUX cycles, and use phase-current feedback, encoder positions, and AUX switch frames in the 1.5 series."
 ---
 
 # MIT Polling Reply Guide
@@ -10,7 +10,7 @@ The motor returns one status frame for each valid MIT control frame. When `mit_a
 | Applicable firmware | Replies per cycle | AUX IDs | Update rate per item |
 | --- | ---: | --- | --- |
 | Other software series using 11-item polling | 11 | `0x0..0x9`, `0xF` | MIT reply rate ÷ 11 |
-| Software series 1.5, configuration 1.5 | 13 | `0x0..0x9`, `0xA`, `0xB`, `0xF` | MIT reply rate ÷ 13 |
+| Software series 1.5, configuration 1.5 | 16 | `0x0..0xF` | MIT reply rate ÷ 16 |
 
 Unless otherwise noted, CAN IDs, data bytes, raw values, and example values in this page are hexadecimal. Physical values, frequencies, and unit conversion results are shown in decimal.
 
@@ -145,13 +145,13 @@ Each cycle contains 10 feedback items and one heartbeat. Each item updates at ap
 
 Decode AUX items as described in section 6 and read position from the basic `POS` field in section 3. `0xF` carries a wrapping 12-bit count. The increment between heartbeats depends on the device firmware.
 
-### 5.2 13-item polling in the 1.5 series (configuration 1.5) { #52-firmware-155-configuration-15 }
+### 5.2 16-item polling in the 1.5 series (configuration 1.5) { #52-firmware-155-configuration-15 }
 
-The 1.5 series uses 13-item polling, including position items `0xA` / `0xB`, and provides the AUX switch and query special frames below.
+When AUX is enabled, each cycle sends all 16 items, including encoder positions at `0xA/0xB` and the three phase currents at `0xC/0xD/0xE`. The AUX switch controls the entire cycle, including the phase-current items.
 
 #### Enable and receive replies
 
-1. Enable AUX through the special frames below or register `0x6D`. The switch resets to `0` at power-on or configuration reload, so enable it for each run. It is not persisted to Flash; saving configuration also preserves an AUX switch that is already enabled in RAM. See the [1.5 Register Map](register_maps/1.5.md).
+1. Enable AUX through the special frames below or register `0x6D`. The switch resets to `0` at power-on, when restoring defaults, or when reloading configuration. Saving the configuration preserves the current switch value in RAM. [1.5 Register Map](register_maps/1.5.md)
 2. Send [MIT control frames](can_communication.md#2-mit-mode-master-control-frame-8-bytes). A reply is triggered by a received control frame; enabling AUX alone does not start periodic replies. Receive the 8-byte reply on the configured `master_id`.
 3. With AUX enabled, decode `data[6..7]` as `aux = (data[6] << 8) | data[7]`, `aux_id = (aux >> 12) & 0x0F`, and `payload = aux & 0x0FFF`. With AUX disabled, these bytes carry NTC1 and NTC2 temperatures as described in section 8.
 
@@ -190,23 +190,23 @@ Decode register acknowledgments using the [Register Communication Protocol](regi
 
 #### Polling order and heartbeat
 
-`0xA` and `0xB` are sent between `0x9` and heartbeat `0xF`. Each cycle takes 13 replies. Invalid or unsupported items still occupy their slots.
+Each cycle sends `aux_id` values from `0x0` to `0xF`, with one item per reply. Invalid data still occupies its assigned slot.
 
 Disabling and enabling AUX does not reset the cycle position or heartbeat counter. Identify each frame by `aux_id`; do not assume that the first item after enabling is `0x0`.
 
 ```text
-0x0 → 0x1 → 0x2 → 0x3 → 0x4 → 0x5 → 0x6 → 0x7 → 0x8 → 0x9 → 0xA → 0xB → 0xF → 0x0
+0x0 → 0x1 → 0x2 → 0x3 → 0x4 → 0x5 → 0x6 → 0x7 → 0x8 → 0x9 → 0xA → 0xB → 0xC → 0xD → 0xE → 0xF → 0x0
 ```
 
-Each item updates at approximately the motor's MIT reply rate divided by 13.
+Each item updates at the motor's MIT reply rate divided by 16.
 
 | MIT reply rate | Single item rate |
 | ---: | ---: |
-| 1000 Hz | 76.9 Hz |
-| 500 Hz | 38.5 Hz |
-| 100 Hz | 7.7 Hz |
+| 1000 Hz | 62.5 Hz |
+| 500 Hz | 31.25 Hz |
+| 100 Hz | 6.25 Hz |
 
-The heartbeat counter advances with each AUX reply and wraps at 12 bits. During continuous polling, compute the difference between two heartbeats from the same motor as `delta = (current - previous) & 0xFFF`. Successive `0xF` items give a `delta` of 13.
+The heartbeat counter advances with each AUX reply and wraps at 12 bits. When receiving consecutive `0xF` items from the same motor, `delta = (current - previous) & 0xFFF` is 16 in decimal (`0x10`).
 
 #### Additional position items `0xA` and `0xB`
 
@@ -224,6 +224,18 @@ Grippers 0xA              position_mm  = payload × 90 / 4094
 
 If the final two bytes are `A7 FF`, then `aux_id=0xA` and `payload=0x7FF=2047`. This decodes to `0 rad` for a standard motor or `45 mm` for a gripper.
 
+#### Phase currents `0xC`, `0xD`, and `0xE` { #phase-current-feedback }
+
+| `aux_id` | Data | `payload` decoding | Encoding range | Resolution |
+| ---: | --- | --- | --- | --- |
+| `0xC` | Instantaneous phase A current | `current_A = payload / 10.0 - 200.0` | −200.0 to +200.0 A | 0.1 A |
+| `0xD` | Instantaneous phase B current | `current_A = payload / 10.0 - 200.0` | −200.0 to +200.0 A | 0.1 A |
+| `0xE` | Instantaneous phase C current | `current_A = payload / 10.0 - 200.0` | −200.0 to +200.0 A | 0.1 A |
+
+Raw value `0x000` represents `−200.0 A`, and `0xFA0` represents `+200.0 A`. Out-of-range values saturate at the endpoints. `0xFFF` indicates invalid data. For example, final bytes `C7 6C` give `aux_id=0xC` and `payload=0x76C` (1900 decimal), so the phase A current is `1900 / 10.0 - 200.0 = −10.0 A`.
+
+Standard motors and grippers both send these items. Each reply carries the latest instantaneous sample for one phase, so the three items arrive at different times. Use synchronized samples to calculate the sum of the three phase currents at a single instant. Bus current, q-axis current, and d-axis current retain their ±150 A range in section 6.
+
 #### States, validity, and configuration
 
 - `0x2` returns `0xFFF` when the winding temperature observer is disabled or has yet to initialize. `0x9` is the ratio of the reference voltage magnitude to the available voltage `v_bus / √3`. It returns `0xFFF` when the available voltage is at most `0.1 V`.
@@ -233,7 +245,7 @@ If the final two bytes are `A7 FF`, then `aux_id=0xA` and `payload=0x7FF=2047`. 
 
 ## 6. AUX Data Parsing
 
-Both formats use the 11 items below. See section 5.2 for `0xA` and `0xB`.
+Both formats use the 11 items below. Section 5.2 covers encoder positions `0xA/0xB` and phase currents `0xC/0xD/0xE` in the 1.5 series.
 
 | `aux_id` | Data | `payload` parsing | Communication range | Resolution |
 | ---: | --- | --- | --- | --- |

@@ -234,7 +234,7 @@ For these commands, the motor sends regular MIT feedback to `master_id` before p
 
 With CAN terminal logging enabled, thermal derating produces a line starting with `TL` about once per second. The log is sent in chunks on `0x7F0 | can_id` and includes motor and board derating ratios and temperature readings.
 
-### Temperature replies and 13-item AUX polling
+### Temperature replies and 16-item AUX polling { #temperature-replies-and-13-item-aux-polling }
 
 Each valid MIT motion control block triggers an eight-byte reply. Both modes carry `can_id` in `data[0]` and basic feedback in `data[1..5]`. Standard motors report position, velocity, and torque. Grippers report displacement, velocity, and force.
 
@@ -245,4 +245,6 @@ Each valid MIT motion control block triggers an eight-byte reply. Both modes car
 
 Switch AUX with `E0/E1` or write `1/0` to `0x6D` (`type=1`, `bool`). Enable it as needed after power-on. Register replies use the request's CAN ID. Regular MIT feedback uses `master_id`. [Motor Register Communication Protocol](register_protocol.md)
 
-AUX cycles through `0x0..0x9 → 0xA → 0xB → 0xF` in 13 replies. Each item updates at the MIT reply rate divided by 13. `0xA` carries ENCI position and `0xB` carries ENCO position. Valid position payloads are `0x000..0xFFE`, with **4094** as the scaling denominator. `0xFFF` indicates an invalid position. [MIT Polling Reply Guide, section 5.2](mit_polling_reply.md#52-firmware-155-configuration-15)
+AUX sends all 16 items in order from `0x0` through `0xF`. Each cycle takes 16 replies, and each item updates at the MIT reply rate divided by 16. `0xA` carries ENCI position and `0xB` carries ENCO position. Valid position payloads are `0x000..0xFFE`, with **4094** as the scaling denominator. `0xFFF` indicates an invalid position.
+
+`0xC`, `0xD`, and `0xE` carry instantaneous phase A, B, and C currents, respectively. Decode them as `current_A = payload / 10.0 - 200.0`. The encoding range is ±200 A with 0.1 A resolution. `0xFFF` indicates invalid data. [Phase-current decoding](mit_polling_reply.md#phase-current-feedback)
