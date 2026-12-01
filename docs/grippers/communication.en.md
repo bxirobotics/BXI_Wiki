@@ -1,6 +1,6 @@
 ---
 seo_title: "BXI Gripper CAN Protocol and MIT Control Guide"
-description: "Implement BXI gripper CAN communication for 0.3.x and 1.4.x firmware, with IDs, MIT frames, physical units, parameter ranges and feedback for end-effector control."
+description: "Use BXI gripper CAN and MIT communication, including physical units, encoding ranges, status feedback, and 1.5-series register permissions and AUX switching."
 title: Gripper Communication Guide
 ---
 
@@ -8,7 +8,7 @@ title: Gripper Communication Guide
 
 The communication interface uses standard 11-bit CAN IDs and MIT control frames.
 
-This communication guide applies to all gripper firmware versions in the `0.3.x` and `1.4.x` series.
+This guide covers the gripper MIT interface in mm, mm/s, and N. The ranges, direction, and register permissions below apply to the current 1.5-series 50 and 50L grippers. Check the force direction, gain ranges, and register permissions on 0.3- or 1.4-series devices.
 
 ## 1. Firmware and Parameter Overview
 
@@ -163,25 +163,25 @@ kd_raw = uint12(kd / 1.0 × 4095)
 
 ### 5.4 Feed-forward Force `t_ff`
 
-The MIT `t_ff` field represents gripper force in N. Its range is calculated from the current limit:
+The MIT `t_ff` field represents gripper force in N. The encoding range uses the current limit and the model's current cap.
 
 ```text
-F_limit = current_limit × 0.07 × 1 / (2 × 0.007125)
+I_encode = min(max(current_limit, 0), model_current_cap)
+F_limit = max(1, round(I_encode × 0.07 / (2 × 0.007125)))
 t_ff    = -F_limit to +F_limit N
 ```
 
-The theoretical default ranges are:
+The table shows the default encoding ranges.
 
-| Build | Default current limit | Theoretical force range |
+| Gripper model | Default current limit | Force encoding range |
 | --- | ---: | ---: |
-| 50 gripper | `10/3 A` | Approximately `-16.37 to +16.37 N` |
-| 50L gripper | `14.6667/3 A` | Approximately `-24.03 to +24.03 N` |
+| 50 gripper | `10/3 A` | `-16 to +16 N` |
+| 50L gripper | `14.6667/3 A` | `-24 to +24 N` |
 
 Sign convention:
 
-- Positive force/positive torque closes the gripper.
-- Negative force/negative torque opens the gripper.
-- Maximum force magnitude: approximately `16.37 N` for the 50 gripper and `24.03 N` for the 50L gripper.
+- Positive force closes the gripper.
+- Negative force opens the gripper.
 
 The actual usable gripping force is affected by the mechanism, friction, supply voltage, temperature, and current derating.
 
@@ -196,7 +196,7 @@ When `t_raw` is `0x7FF` or `0x800`, the firmware decodes it as exactly zero feed
 
 For the common reply layout and `master_id` rules, see the [Joint-Module Motor Response Frame](../actuators/can_communication.md#5-motor-response-frame). The gripper position, velocity, and force fields use the physical ranges in Section 5.
 
-For default NTC decoding, AUX polling format, and polling order of `data[6]` and `data[7]`, see the [MIT Polling Reply Guide](../actuators/mit_polling_reply.md). Writing `1` to register `0x6D` switches the last two bytes to AUX polling data.
+In the 1.5 series, write `1` to `0x6D` or send `E0` to switch the last two bytes of subsequent MIT replies to AUX. [AUX switching and acknowledgments](../actuators/mit_polling_reply.md#aux-switch-commands)
 
 ## 7. Configuration Register Communication
 
@@ -229,6 +229,8 @@ Reply:
 
 ### 7.2 Common Gripper Registers
 
+The permissions below apply to the current 1.5-series interface. [1.5 Gripper Register Map](../actuators/register_maps/1.5.md#gripper-registers)
+
 | Address | Parameter | Type | Communication range | Description |
 | ---: | --- | --- | --- | --- |
 | `0x60` | `can_id` | `int32_t` | Writable in menu/error state | Gripper node ID |
@@ -237,9 +239,9 @@ Reply:
 | `0x66` | `mit_mode` | `bool` | Writable in menu/error state | MIT protocol switch |
 | `0x67` | `max_pos` | `float` | Runtime read/write | Ordinary motor position parameter; gripper bus range is fixed at `0–90 mm` |
 | `0x68` | `max_vel` | `float` | Runtime read/write | Used to calculate gripper velocity range; default `45 rad/s` |
-| `0x69` | `max_tor` | `float` | Runtime read/write | Torque limit configuration |
-| `0x6A` | `kp_max` | `float` | Runtime read/write | `kp` mapping upper limit; gripper limit is `5` |
-| `0x6B` | `kd_max` | `float` | Runtime read/write | `kd` mapping upper limit; gripper limit is `1` |
+| `0x69` | `max_tor` | `float` | Runtime read/write | Retained motor torque encoding parameter. The gripper force range is calculated from the current limit |
+| `0x6A` | `kp_max` | `float` | Read only | Gripper `kp` encoding maximum of `5` |
+| `0x6B` | `kd_max` | `float` | Read only | Gripper `kd` encoding maximum of `1` |
 | `0x6D` | `mit_aux_enable` | `bool` | Runtime read/write | Switches `data[6..7]` to AUX polling |
 | `0x7C` | `config_version` | `version` | Read only | Configuration layout version |
 
@@ -252,19 +254,11 @@ Reply:
 | `2` | System communication parameter; writable only in menu or error state |
 | `3` | Read only |
 
-Register writes modify RAM only. To persist a setting across power cycles, confirm `status=0` and then send `REG_SAVE`. `mit_aux_enable` is runtime-only and returns to `0` after power-up, configuration read, or configuration save.
+Ordinary register writes update RAM. To persist a setting, confirm `status=0` and send `REG_SAVE`. Saving preserves the current RAM value of `mit_aux_enable`. Power-up or a configuration reload resets it to `0`.
 
 ## 8. Communication Examples
 
-For node `1`, write `kd_max=1.0`. The little-endian IEEE754 representation of `float 1.0` is `00 00 80 3F`:
-
-```text
-CAN ID: 0x181
-DLC:    8
-DATA:   6B 02 00 00 00 00 80 3F
-```
-
-Read `kd_max`:
+Read `kd_max` from node `1`.
 
 ```text
 CAN ID: 0x171
@@ -280,7 +274,7 @@ DLC:    8
 DATA:   71 C6 7F F6 66 0C C7 FF
 ```
 
-The example uses `p_raw=0x71C6`, `v_raw=0x7FF`, `kp_raw=0x666`, and `kd_raw=0x0CC`. Zero feed-forward force uses `t_raw=0x7FF`.
+The position uses the 16-bit value `p_raw=0x71C6`. The other fields use 12 bits, with `v_raw=0x7FF`, `kp_raw=0x666`, `kd_raw=0x0CC`, and zero feed-forward force `t_raw=0x7FF`.
 
 ## 9. Usage and Safety Notes
 

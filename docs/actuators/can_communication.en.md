@@ -1,11 +1,11 @@
 ---
 seo_title: "BXI Motor CAN/CANFD and MIT Control Frames"
-description: "Choose the BXI actuator CAN and CAN FD MIT protocol by firmware version. See earlier control and reply formats and firmware 1.5.5 ranges, registers, and 13-item AUX polling."
+description: "Use BXI actuator CAN and CAN FD MIT control frames, including feature switches, acknowledgments, registers, and AUX polling in the 1.5 series."
 ---
 
 # CAN Communication Guide
 
-Read the device's software and configuration versions from its startup information. This guide covers the earlier MIT protocol first, followed by software `1.5.5` with configuration `1.5`. Gripper motion fields use their own ranges. See the [Gripper Communication Guide](../grippers/communication.md).
+Use the first two components of `VER code` from the device's startup information to identify the software series. Then check the configuration version and device interface. Gripper motion fields use their own encoding ranges. [Gripper Communication Guide](../grippers/communication.md)
 
 ## MIT protocol on other firmware versions
 
@@ -157,7 +157,7 @@ Position, velocity, and torque are unsigned codes mapped linearly to the configu
 - After changing the node address, check the active `can_id` and `master_id` on the device
 - Where supported, configure `master_id` separately using the matching register map
 
-## MIT protocol on firmware 1.5.5 (configuration 1.5)
+## MIT protocol in the 1.5 series (configuration 1.5) { #mit-protocol-on-firmware-155-configuration-15 }
 
 ### Bus settings and control frames
 
@@ -181,19 +181,68 @@ Signed physical values map to unsigned codes. For the 12-bit feedforward torque 
 
 ### Special control frames and reply ID
 
-The special frames in section 4 still use seven `FF` bytes followed by one command byte. `FC` requests enable and `FD` requests a return to the menu. `FE` sets and saves zero. `FB` and `FA` enable and disable CAN terminal log forwarding, respectively. The last three commands require menu state. The reply to a special frame reports the state before the command is processed.
+In MIT mode (`mit_mode=1`), use the motor's `can_id` for unicast (for node 1, `0x001`) and a DLC of 8. The payload is `FF FF FF FF FF FF FF XX`, where the last byte `XX` selects the command. For CAN FD broadcasts on `0x7FF`, place the full eight-byte payload in the corresponding node's block.
 
-MIT replies use the current `master_id`. A direct write to the `can_id` register leaves `master_id` at its current value. If startup synchronization with the Bootloader ID is enabled, startup sets the reply ID from the synchronized node address.
+#### Feature switches and query { #mit-switch-commands }
+
+| Full payload (8 bytes, hex) | Function | Persistence |
+| --- | --- | --- |
+| `FF FF FF FF FF FF FF E0` | Enable AUX polling | RAM only |
+| `FF FF FF FF FF FF FF E1` | Disable AUX and restore temperature replies | RAM only |
+| `FF FF FF FF FF FF FF E2` | Enable the winding temperature observer | Updates RAM and schedules a save |
+| `FF FF FF FF FF FF FF E3` | Disable the winding temperature observer | Updates RAM and schedules a save |
+| `FF FF FF FF FF FF FF E4` | Enable field weakening | Updates RAM and schedules a save |
+| `FF FF FF FF FF FF FF E5` | Disable field weakening | Updates RAM and schedules a save |
+| `FF FF FF FF FF FF FF E6` | Enable the aging test for the next power-on | Updates RAM and schedules a save |
+| `FF FF FF FF FF FF FF E7` | Clear the aging-test enable flag | Updates RAM and schedules a save |
+| `FF FF FF FF FF FF FF E8` | Query switches, save status, and aging status | Read only |
+
+`E2` enables the observer setting. Estimation requires a valid thermal model for the motor and an initialized observer. `E6` sets the enable flag for the next power-on and preserves historical faults. During an aging test, `E7` requests a stop and return to the menu. The factory aging lock rejects `E6/E7`.
+
+The eight-byte acknowledgment uses CAN ID `0x7D0 | can_id`. Check the command and resulting status in the response. For commands that persist settings, query with `E8` after the motor is disarmed. When both save flags are clear, no save is pending or failed. If the save failed, repeat the switch command to schedule another attempt.
+
+| Bytes | Contents |
+| --- | --- |
+| `data[0]` | Fixed `0xA5` |
+| `data[1]` | Bit 0 AUX, bit 1 temperature observer, bit 2 field weakening, bit 3 aging enabled, bits 4–5 reserved, bit 6 save pending, bit 7 save failed. A set flag is 1 |
+| `data[2]` | Command byte `XX` |
+| `data[3]` | `0` handled, `1` rejected by the factory aging lock |
+| `data[4..7]` | Aging status from register `0x24`, a little-endian `uint32_t` |
+
+For node 1, send `FF FF FF FF FF FF FF E0` on `0x001`. In the `A5` frame on `0x7D1`, check for command `E0`, result `00`, and bit 0 of `data[1]` set. Commands `E0` through `E8` send only the acknowledgment. They do not advance the AUX cycle or refresh the motor control timeout.
+
+To query aging status on node 1, send `FF FF FF FF FF FF FF E8` on `0x001`. Receive `A5 <flags> E8 00 <b0> <b1> <b2> <b3>` on `0x7D1` and decode the last four bytes as a little-endian `uint32_t`. Bit 3 of `flags` indicates whether the aging test is enabled.
+
+#### Other special control frames
+
+| Full payload (8 bytes, hex) | Action |
+| --- | --- |
+| `FF FF FF FF FF FF FF FC` | Request motor enable |
+| `FF FF FF FF FF FF FF FD` | Request return to the menu |
+| `FF FF FF FF FF FF FF FE` | Set and save zero in menu state |
+| `FF FF FF FF FF FF FF FB` | Enable CAN terminal log forwarding in menu state and save |
+| `FF FF FF FF FF FF FF FA` | Disable CAN terminal log forwarding in menu state and save |
+| `FF FF FF FF FF FF FF F0` | Disable the standard motor ENCO closed loop and save |
+| `FF FF FF FF FF FF FF F1` | Enable the standard motor ENCO closed loop and save |
+| `FF FF FF FF FF FF FF F2` | Enable the current test |
+| `FF FF FF FF FF FF FF F3` | Disable the current test |
+| `FF FF FF FF FF FF FF F4` | Request backlash testing on a standard motor |
+| `FF FF FF FF FF FF FF F5` | Disable backlash testing and request return to motor mode |
+| `FF FF FF FF FF FF FF 79` | Legacy aging-test toggle |
+
+For these commands, the motor sends regular MIT feedback to `master_id` before processing the command. A direct write to `can_id` leaves `master_id` at its current value. If startup synchronization with the Bootloader ID is enabled, startup sets the reply ID from the synchronized node address.
+
+With CAN terminal logging enabled, thermal derating produces a line starting with `TL` about once per second. The log is sent in chunks on `0x7F0 | can_id` and includes motor and board derating ratios and temperature readings.
 
 ### Temperature replies and 13-item AUX polling
 
-Each valid MIT control frame triggers one 8-byte status reply. Both modes carry `can_id` in `data[0]` and basic feedback in `data[1..5]`. Standard motors report position, velocity, and torque. Grippers report displacement, velocity, and force.
+Each valid MIT motion control block triggers an eight-byte reply. Both modes carry `can_id` in `data[0]` and basic feedback in `data[1..5]`. Standard motors report position, velocity, and torque. Grippers report displacement, velocity, and force.
 
 | `mit_aux_enable` | `data[6]` | `data[7]` | Decoding |
 | --- | --- | --- | --- |
 | `0` (power-on default) | NTC1 | NTC2 | 8 bits each, temperature in °C is `raw × 180 / 255 − 30` |
 | `1` | AUX high byte | AUX low byte | Upper 4 bits are `aux_id`, lower 12 bits are `payload` |
 
-Write `1` to register `0x6D` (`type=1`, `bool`) during operation to enable AUX. Enable it again after power-on. Register replies use the request's CAN ID, and subsequent MIT status replies use `master_id`. See the [Motor Register Communication Protocol](register_protocol.md) for write and reply formats.
+Switch AUX with `E0/E1` or write `1/0` to `0x6D` (`type=1`, `bool`). Enable it as needed after power-on. Register replies use the request's CAN ID. Regular MIT feedback uses `master_id`. [Motor Register Communication Protocol](register_protocol.md)
 
-AUX cycles through `0x0..0x9 → 0xA → 0xB → 0xF` in 13 replies. Each item updates at the MIT reply rate divided by 13. `0xA` carries ENCI position and `0xB` carries ENCO position. Valid position payloads are `0x000..0xFFE` with **4094** as the scaling denominator. `0xFFF` indicates an invalid position. See [section 5.2 of the MIT Polling Reply Guide](mit_polling_reply.md#52-firmware-155-configuration-15) for ranges, validity conditions, and heartbeat decoding.
+AUX cycles through `0x0..0x9 → 0xA → 0xB → 0xF` in 13 replies. Each item updates at the MIT reply rate divided by 13. `0xA` carries ENCI position and `0xB` carries ENCO position. Valid position payloads are `0x000..0xFFE`, with **4094** as the scaling denominator. `0xFFF` indicates an invalid position. [MIT Polling Reply Guide, section 5.2](mit_polling_reply.md#52-firmware-155-configuration-15)

@@ -1,16 +1,16 @@
 ---
 seo_title: "BXI MIT Motor Reply Frames and AUX Polling"
-description: "Decode BXI MIT replies and distinguish the older 11-item AUX format from firmware 1.5.5's 13-item cycle, including ENCI/ENCO positions, validity checks, status words and conversions."
+description: "Decode BXI MIT replies, distinguish 11-item and 13-item AUX cycles, and use AUX switch frames, encoder position feedback and status words in the 1.5 series."
 ---
 
 # MIT Polling Reply Guide
 
-The motor returns one status frame for each valid MIT control frame. When `mit_aux_enable` is enabled, the last two bytes carry AUX data. Check the device's software and configuration versions before choosing a polling format in section 5.
+The motor returns one status frame for each valid MIT control frame. When `mit_aux_enable` is enabled, the last two bytes carry AUX data. Check the device's software series and configuration version before choosing a polling format in section 5.
 
 | Applicable firmware | Replies per cycle | AUX IDs | Update rate per item |
 | --- | ---: | --- | --- |
-| Firmware using the older 11-item AUX format | 11 | `0x0..0x9`, `0xF` | MIT reply rate ÷ 11 |
-| Software `1.5.5`, configuration `1.5` | 13 | `0x0..0x9`, `0xA`, `0xB`, `0xF` | MIT reply rate ÷ 13 |
+| Other software series using 11-item polling | 11 | `0x0..0x9`, `0xF` | MIT reply rate ÷ 11 |
+| Software series 1.5, configuration 1.5 | 13 | `0x0..0x9`, `0xA`, `0xB`, `0xF` | MIT reply rate ÷ 13 |
 
 Unless otherwise noted, CAN IDs, data bytes, raw values, and example values in this page are hexadecimal. Physical values, frequencies, and unit conversion results are shown in decimal.
 
@@ -22,6 +22,8 @@ MIT replies are triggered by MIT control frames from the host. The motor respond
 | --- | --- |
 | `can_id` | Unicast MIT control frame with an 8-byte control block for the current motor |
 | `0x7FF` | Broadcast MIT control frame containing the full 8-byte block for the current `can_id` |
+
+The 1.5 series uses separate acknowledgments for switch and query special frames `0xE0..0xE8`, as described in section 5.2. These commands do not trigger the ordinary MIT reply described here.
 
 The motor reply frame uses `master_id` as its CAN ID. By default:
 
@@ -98,7 +100,7 @@ mit_aux_enable = 0 -> temperature reply: data[6]=NTC1, data[7]=NTC2, both 8-bit 
 mit_aux_enable = 1 -> AUX polling: data[6..7] carry aux_id + payload
 ```
 
-Use `mit_aux_enable=1` to enable AUX replies, or `0` to restore temperature replies. Check the [register map matching the device](register_maps/index.md) for the address, data type, and access permissions.
+Use `mit_aux_enable=1` to enable AUX replies, or `0` to restore temperature replies. Check the [register map matching the device](register_maps/index.md) for the address, data type, and access permissions. The 1.5 series also accepts special frames `0xE0` / `0xE1`, as described in section 5.2.
 
 When enabled, `data[6..7]` is parsed as one 16-bit AUX field:
 
@@ -121,7 +123,7 @@ Read `aux_id` in each frame and use its decoding rule for `payload` to support b
 
 ### 5.1 Older 11-item AUX format
 
-Use this section after confirming that the device supports the 11-item format; it does not apply to every earlier firmware version.
+This section covers devices in other software series that use the 11-item AUX format. Check the device's software series and configuration version first.
 
 1. Check the [register map matching the device](register_maps/index.md), then set `mit_aux_enable=1` using the address, type, and access permissions specified there. Use `0` for temperature replies instead.
 2. Send [MIT control frames](can_communication.md#2-mit-mode-master-control-frame-8-bytes) to the device. A reply is triggered by a received control frame; enabling AUX alone does not start periodic replies. Receive the 8-byte reply on the configured `master_id`.
@@ -143,17 +145,54 @@ Each cycle contains 10 feedback items and one heartbeat. Each item updates at ap
 
 Decode AUX items as described in section 6 and read position from the basic `POS` field in section 3. `0xF` carries a wrapping 12-bit count. The increment between heartbeats depends on the device firmware.
 
-### 5.2 Firmware 1.5.5 (configuration 1.5)
+### 5.2 13-item polling in the 1.5 series (configuration 1.5) { #52-firmware-155-configuration-15 }
+
+The 1.5 series uses 13-item polling, including position items `0xA` / `0xB`, and provides the AUX switch and query special frames below.
 
 #### Enable and receive replies
 
-1. Set `mit_aux_enable=1` through register `0x6D`, using `type=1` (`bool`) and runtime read/write access. It defaults to `0` at power-on and is not persisted to Flash, so enable it for each run. Writing `0` restores temperature replies. See the [1.5 Register Map](register_maps/1.5.md).
+1. Enable AUX through the special frames below or register `0x6D`. The switch resets to `0` at power-on or configuration reload, so enable it for each run. It is not persisted to Flash; saving configuration also preserves an AUX switch that is already enabled in RAM. See the [1.5 Register Map](register_maps/1.5.md).
 2. Send [MIT control frames](can_communication.md#2-mit-mode-master-control-frame-8-bytes). A reply is triggered by a received control frame; enabling AUX alone does not start periodic replies. Receive the 8-byte reply on the configured `master_id`.
 3. With AUX enabled, decode `data[6..7]` as `aux = (data[6] << 8) | data[7]`, `aux_id = (aux >> 12) & 0x0F`, and `payload = aux & 0x0FFF`. With AUX disabled, these bytes carry NTC1 and NTC2 temperatures as described in section 8.
+
+#### AUX switch and query commands { #aux-switch-commands }
+
+Send these eight-byte frames to the motor's `can_id` in MIT mode (`mit_mode=1`).
+
+| Operation | Data |
+| --- | --- |
+| Enable AUX | `FF FF FF FF FF FF FF E0` |
+| Disable AUX and restore temperature replies | `FF FF FF FF FF FF FF E1` |
+| Query current switch states | `FF FF FF FF FF FF FF E8` |
+
+All three commands are available at runtime. `0xE0` / `0xE1` change the AUX switch immediately without scheduling a Flash save. These commands do not start periodic feedback, advance the AUX item or heartbeat counter, or refresh the CAN control timeout. Continue sending normal MIT control frames afterward.
+
+The acknowledgment uses CAN ID `0x7D0 | can_id` and is 8 bytes long. For node `1`, the request CAN ID is `0x001` and the acknowledgment CAN ID is `0x7D1`.
+
+| Bytes | Meaning |
+| --- | --- |
+| `data[0]` | Fixed marker `0xA5` |
+| `data[1]` | Switch flags: bit 0 AUX, bit 1 winding temperature observer, bit 2 field weakening, bit 3 aging test enabled; bit 6 configuration save pending, bit 7 last save failed; bits 4 and 5 are 0 |
+| `data[2]` | Echoed request opcode `0xE0`, `0xE1`, or `0xE8` |
+| `data[3]` | These three commands return `0`, indicating that the request was handled |
+| `data[4..7]` | `aging_test_status`, unsigned 32-bit, little-endian |
+
+Read `data[1] & 0x01` in the acknowledgment for the current AUX state. Regular MIT feedback still arrives on `master_id`. [Full special frames and save status](can_communication.md#mit-switch-commands)
+
+You can also switch AUX through runtime register `0x6D` using `type=1` (`bool`). For node `1`, send `REG_WRITE` with CAN ID `0x181` and DLC `8`:
+
+| Operation | Data |
+| --- | --- |
+| Enable AUX | `6D 01 00 00 01 00 00 00` |
+| Disable AUX | `6D 01 00 00 00 00 00 00` |
+
+Decode register acknowledgments using the [Register Communication Protocol](register_protocol.md).
 
 #### Polling order and heartbeat
 
 `0xA` and `0xB` are sent between `0x9` and heartbeat `0xF`. Each cycle takes 13 replies. Invalid or unsupported items still occupy their slots.
+
+Disabling and enabling AUX does not reset the cycle position or heartbeat counter. Identify each frame by `aux_id`; do not assume that the first item after enabling is `0x0`.
 
 ```text
 0x0 → 0x1 → 0x2 → 0x3 → 0x4 → 0x5 → 0x6 → 0x7 → 0x8 → 0x9 → 0xA → 0xB → 0xF → 0x0
@@ -189,7 +228,7 @@ If the final two bytes are `A7 FF`, then `aux_id=0xA` and `payload=0x7FF=2047`. 
 
 - `0x2` returns `0xFFF` when the winding temperature observer is disabled or has yet to initialize. `0x9` is the ratio of the reference voltage magnitude to the available voltage `v_bus / √3`. It returns `0xFFF` when the available voltage is at most `0.1 V`.
 - `0x7` uses the layout in section 7. Bits 0–3 can also return decimal `11` (`BACKLASH`), `12` (`AGING`), or `13` (`FACTORY`), depending on the device and firmware. Gripper firmware reports bit 6 as 0. On standard motors, use the `0xB` payload to determine whether ENCO position is valid.
-- On standard motors, `TOR` carries q-axis current in A in current test mode. During backlash testing, the three basic fields carry the single-turn ENCI position, single-turn ENCO position, and their position difference, all in rad.
+- On standard motors, `TOR` carries q-axis current in A in current test mode, while its encoding range remains `[-max_tor, max_tor]`. During backlash testing, the three basic fields carry the single-turn ENCI position, single-turn ENCO position, and their position difference, all in rad.
 - A write to the `can_id` register leaves `master_id` at its current value. Receive replies on the actual configured `master_id`; see the [1.5 Register Map](register_maps/1.5.md).
 
 ## 6. AUX Data Parsing
@@ -259,7 +298,7 @@ bit8      mit_mode
 bit9..11  control_mode
 ```
 
-`bit6` indicates ENCO calibration status. The list below shows the decimal `FSM state` values shared by both formats. See section 5.2 for the 1.5.5 test states.
+`bit6` indicates ENCO calibration status. The list below shows the decimal `FSM state` values shared by both formats. See section 5.2 for the 1.5-series test states.
 
 ```text
 0  STARTUP

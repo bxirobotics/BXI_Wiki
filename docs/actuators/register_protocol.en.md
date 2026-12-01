@@ -11,33 +11,35 @@ Unless otherwise noted, CAN IDs, register addresses, data bytes, and example val
 
 ## 1. Check the Version First
 
-After power-on, the motor outputs boot information. It can be viewed with `bxi_tool`; common fields are:
+Use `bxi_tool` to view the motor's boot information after power-on. Angle brackets mark placeholders for values reported by the device.
 
 ```text
 ========== BOOT INFO ==========
 STATE : 00 STARTUP
-BUILD : Aug 31 2026 10:00:00
-VER   : code=1.4.1 config=1.4
-CAN   : id=1(boot)
+BUILD : <build_date> <build_time>
+VER   : code=<software_version> config=<configuration_version_or_status>
+CAN   : id=<node_id>(<id_source>)
 
 ---------- DEVICE CHECK ----------
-HW    : Bxi_motor_85
-PRO   : NORMAL
-CON   : same
+HW    : <detected_hardware>
+PRO   : <firmware_target>
+CON   : <configuration_status>
 ```
 
 | Field | Meaning |
 | --- | --- |
 | `VER code` | Motor software program version. |
-| `VER config` | Motor configuration content version, also the register-map version. It can also be read over CAN from `0x7C`. It must match the software version. |
+| `VER config` | Configuration version or read status reported at startup. Current series 1.5 firmware reports the Flash value captured before fallback defaults; CAN `0x7C` returns the current RAM configuration version. |
 | `CAN id` | Current motor node ID. Use this value as `node_id` in later CAN commands. The boot ID is used by default; the ID source can be changed through registers. |
 | `HW` | Motor hardware identification result. |
 | `PRO` | Current build target/program model. |
-| `CON` | Whether the configuration version matches the program version. |
+| `CON` | Configuration-load and compatibility status, such as `same`, `INCOMPATIBLE`, or `default (CRC invalid)`. |
 
 !!! note
 
-    Select the register map by software major and minor version. Patch releases in the same series share a map. For example, `1.4.1` and `1.4.8` both use the `1.4.x` map and configuration `1.4`. The CAN register interface provides `config_version`. Read the boot information for the full software version.
+    Use the first two components of `VER code` to select a [register map](register_maps/index.md), then check its configuration version and standard motor or gripper module. `0x7C` alone is insufficient.
+
+    Current series 1.5 firmware initializes RAM defaults after a configuration-load failure. If startup reports `invalid CRC`, the accompanying raw value is not a valid configuration version. Reading the expected `1.5` from CAN `0x7C` does not establish that the original Flash configuration is valid. See section 5 for persistence and recovery.
 
 ## 2. CAN Command Format
 
@@ -59,6 +61,8 @@ For example, when the motor `can_id = 1`, the register read command `REG_READ` h
 | `REG_WRITE` | `0x18` | `0x181` | 8 | Write one RAM register |
 | `REG_SAVE` | `0x19` | `0x191` | 0 | Save RAM configuration to Flash |
 | `REG_INFO` | `0x1A` | `0x1A1` | 0 | Query the number of public registers |
+
+Register commands respond only to requests addressed to the target node; they do not use the `0x7FF` broadcast ID. Current series 1.5 firmware handles these four commands in both MIT and GDM modes. Replies use the request CAN ID rather than the MIT status reply's `master_id`. The minimum lengths for `REG_READ` and `REG_WRITE` are 4 and 8 bytes; shorter requests return `status=4`. Send the standard lengths in the table.
 
 ## 3. Read Sending and Parsing
 
@@ -123,6 +127,7 @@ All multi-byte fields are little-endian. See the final "Little-Endian Parsing No
 | `3` | Save failed |
 | `4` | DLC too short |
 | `5` | Write type mismatch |
+| `6` | Invalid parameter value; current series 1.5 uses this for selected range or combined-value checks described in section 4.1 |
 
 `value_type` values:
 
@@ -170,9 +175,9 @@ After reading `0x60`, if the reply is:
 
 Use `REG_WRITE` to write a register; `cmd = 0x18`. Writing normally changes only the configuration value in RAM. To keep the value after power-off, send `REG_SAVE` afterwards. See the matching register map for runtime parameters and automatic-save exceptions.
 
-!!! note "Automatic aging-status save in 1.5.5"
+!!! note "Automatic-save exceptions"
 
-    In the [1.5 register map](register_maps/1.5.md), `0x24` is `aging_test_status` (`type=3`, `uint32_t`). After a successful write, the main loop attempts to save the entire current configuration, including other RAM parameter changes. A successful write reply does not confirm that the later Flash save succeeded.
+    On the current [series 1.5 interface](register_maps/1.5.md), a successful write to `aging_test_status` at `0x24` (`type=3`, `uint32_t`) schedules a save of the entire current configuration, including other unsaved RAM changes. The write reply arrives before the save result. [MIT special switch commands](can_communication.md#mit-switch-commands) report their save progress in a separate acknowledgment.
 
 ### 4.1 Transmit Frame
 
@@ -185,6 +190,19 @@ Use `REG_WRITE` to write a register; `cmd = 0x18`. Writing normally changes only
 
 The `value_type` in the write request must match the target register type. For `bool`, write `0` to disable and non-zero to enable; `float` uses IEEE754 single precision.
 
+Access level `0` permits writes during operation; levels `1` and `2` permit writes only in menu or error state; level `3` is read-only. The current series 1.5 interface also checks the following parameters. Invalid values return `status=6` and leave the previous value unchanged. These checks do not imply that every parameter has numeric validation.
+
+| Address | Parameter | Write condition |
+| --- | --- | --- |
+| `0x3D` | `velocity_filter_cutoff_hz` | `0.1 ≤ value ≤ 1000` Hz; a successful write refreshes the velocity filter immediately |
+| `0x3E` | `field_weaken_coefficient` | `0.1 ≤ value ≤ 0.95` |
+| `0x3F` | `field_weaken_d_limit` | `-150 ≤ value ≤ -0.1` A |
+| `0x57`, `0x58` | Low and high board-temperature protection thresholds | Combined with the other threshold's current value, must satisfy `0 ≤ low < high ≤ 150` °C |
+
+These ranges reject NaN and infinities. Each individual board-temperature threshold write must satisfy the combined low/high condition.
+
+Register `0x6D`, `mit_aux_enable`, is a runtime switch. Write `0/1` with `type=1` to select temperature or AUX replies. [AUX switching and queries](mit_polling_reply.md#aux-switch-commands)
+
 ### 4.2 Reply Parsing
 
 Both successful and failed writes return an 8-byte reply:
@@ -194,11 +212,19 @@ data[0..3] = status | (value_type << 8)
 data[4..7] = value_raw
 ```
 
-`status=0` means the write succeeded. The reply `value_type` is the actual type of the target register, and `value_raw` is the current value after the write. `status=5` means the request `value_type` does not match the register type. `status=2` means the register is read-only, or the current motor state does not allow writing.
+`status=0` means the RAM write succeeded. For a valid address, the reply contains the register's actual `value_type` and current `value_raw` after processing; a failed type, permission, or value check returns the unchanged current value. Invalid-address and short-length replies use `value_type=3` and `value_raw=0`. Check `status` before interpreting the value.
 
 ## 5. Save Sending and Parsing
 
-Use `REG_SAVE` to save configuration; `cmd = 0x19`. It writes the current RAM configuration to Flash.
+Use `REG_SAVE` to save configuration; `cmd = 0x19`. It attempts the Flash write directly, unlike an asynchronous-save request.
+
+On the current series 1.5 interface, `mit_aux_enable`, `current_test_enable`, `backlash_test_enable`, and `runtime_state` are written to Flash as `0`, then restored to their runtime RAM values. Reloading the configuration resets them to zero. Saving also validates the parameter combinations listed in section 4.1; validation or Flash-write failures return `status=3`.
+
+**Configuration compatibility and recovery**
+
+Series 1.5 firmware checks the Flash CRC, then the configuration version. An invalid CRC initializes RAM defaults and leaves the original Flash contents unchanged. RAM defaults do not mean that the previous calibration and settings have been recovered.
+
+If the CRC is valid but the configuration version differs, the firmware latches an incompatibility fault and rejects ordinary `REG_SAVE` and automatic saves. To deliberately rebuild the configuration, send character `d` (`64`) through the CAN menu ID `0x7E0 | can_id`, then send `y` (`79`) within ten seconds. This discards the saved configuration and calibration. The background task writes defaults and verifies them by reading back; success triggers an automatic reboot, while failure leaves the motor disabled. Check the device's saved configuration and calibration records before confirming recovery.
 
 ### 5.1 Transmit Frame
 
@@ -221,7 +247,7 @@ data[4..7] = register_count
 
 ## 6. Info Query Sending and Parsing
 
-Use `REG_INFO` to query the number of registers; `cmd = 0x1A`. When host software needs to support different firmware versions, query `REG_INFO` first, then use the `0x7C` configuration version to select the matching register map.
+Use `REG_INFO` to query the number of registers; `cmd = 0x1A`. Select a map by software series, then check the active interface using `0x7C`, the firmware module, and `REG_INFO`. The configuration version or count alone does not uniquely identify register definitions.
 
 ### 6.1 Transmit Frame
 
@@ -240,22 +266,22 @@ data[0..3] = status | (3 << 8)
 data[4..7] = (writable_count << 16) | register_count
 ```
 
-Here `value_type=3`, so `value_raw` is parsed as `uint32_t`. For example, `value_raw = 0x00280036` means the number of public registers is `0x0036 = 54`, and the number of writable registers is `0x0028 = 40`.
+Here `value_type=3`, so `value_raw` is parsed as `uint32_t`. For example, `value_raw = 0x00280036` means `0x0036 = 54` public registers and `0x0028 = 40` non-read-only registers; the latter is not the number writable in the current state. The current series 1.5 interface reports `0x0037003E` for standard AC4754 motors (62/55) and `0x00300039` for grippers (57/48), where the decimal pairs are total/non-read-only counts.
 
 ## 7. Version Differences and Register Map Selection
 
-This page only describes how to send and parse register commands. It does not include the concrete register map. Register maps are provided separately for different program versions. Before using a register address, first confirm the current motor configuration version, then find the matching register map.
+This page describes register command transmission and decoding. Use the software series page and active interface for specific addresses, permissions, and defaults.
 
 Recommended lookup flow:
 
-1. Read `VER code` and `VER config` from the boot information.
-2. You can also read `0x7C` over CAN to confirm the current `config_version`.
-3. Check that the first two components of `VER code` match `VER config`. Use the [register map index](register_maps/index.md) to select the software series and the standard motor or gripper module. Ignore the third component when matching a map.
-4. Host software can read `0x7C` to confirm the configuration series and use `REG_INFO` to check the number of public registers in the module.
+1. Read the software series, configuration-load status, and program model from the boot information.
+2. Select the software series and standard motor or gripper module in the [register map index](register_maps/index.md), then check the configuration version required by that map.
+3. Read CAN `0x7C` for the current RAM configuration version and use `REG_INFO` to check the public register count for the selected module.
+4. If startup reports CRC or compatibility errors, use section 5 to check loading and recovery behavior. RAM defaults do not mean that the original Flash configuration has been recovered.
 
 !!! warning
 
-    Register maps may change between program versions. Host software should not hard-code all parameters only by address. Confirm the configuration version first and use the matching register map.
+    Select register definitions using the software series, configuration version, module, and active interface. Do not hard-code all parameters only by address or configuration version.
 
 ## 8. Little-Endian Parsing Notes
 

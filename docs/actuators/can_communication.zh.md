@@ -1,11 +1,11 @@
 ---
 seo_title: "BXI 关节电机 CAN/CANFD 通信与 MIT 控制帧"
-description: "按固件版本查阅 BXI 关节电机 CAN/CANFD MIT 协议，包含旧版控制帧、温度与 AUX 回复，以及 1.5.5 的控制量程、寄存器和 13 项轮询。"
+description: "查阅 BXI 关节电机的 CAN/CAN FD MIT 控制帧，了解 1.5 系列的功能开关、确认帧、寄存器及 AUX 轮询。"
 ---
 
 # CANFD 通信说明
 
-先从设备启动信息确认软件版本和配置版本。本页先介绍旧版 MIT 协议，再单独说明软件 `1.5.5`（配置 `1.5`）的接入方式。夹爪的运动字段使用独立量程。参见[夹爪通信协议](../grippers/communication.md)。
+从设备启动信息的 `VER code` 取前两段识别软件系列，再核对配置版本和设备接口。夹爪的运动字段使用独立量程。 [夹爪通信协议](../grippers/communication.md)
 
 ## 其他固件的 MIT 协议
 
@@ -157,7 +157,7 @@ CANFD 单帧最多可携带 64 字节。多电机控制时：
 - 修改节点地址后，核对设备实际生效的 `can_id` 和 `master_id`
 - 支持单独配置 `master_id` 的设备可按对应寄存器表修改
 
-## 1.5.5 固件的 MIT 协议（配置 1.5）
+## 1.5 系列的 MIT 协议（配置 1.5） { #155-mit-15 }
 
 ### 总线与控制帧
 
@@ -181,19 +181,68 @@ CANFD 单帧最多可携带 64 字节。多电机控制时：
 
 ### 特殊控制帧与回复 ID
 
-第 4 节列出的特殊帧仍使用 7 个 `FF` 加 1 个命令字节。`FC` 请求使能，`FD` 请求回到菜单。`FE` 设置并保存零位，`FB` 与 `FA` 分别允许与禁止 CAN 终端日志转发，后三项要求菜单状态。特殊帧返回的是命令处理前的状态。
+在 MIT 模式（`mit_mode=1`）下，单播请求的 CAN ID 为电机 `can_id`（节点 1 为 `0x001`），DLC 为 8。数据格式为 `FF FF FF FF FF FF FF XX`，末字节 `XX` 为命令。使用 CAN FD `0x7FF` 广播时，将下表的完整 8 字节放入对应节点的控制块。
 
-MIT 回复使用设备当前的 `master_id`。直接写 `can_id` 寄存器时，`master_id` 保持原值。若启用了上电同步 Bootloader 地址，上电时会按同步后的节点地址重新设置回复 ID。
+#### 功能开关与查询 { #mit-switch-commands }
+
+| 完整数据（8 字节，十六进制） | 功能 | 保存行为 |
+| --- | --- | --- |
+| `FF FF FF FF FF FF FF E0` | 开启 AUX 轮询 | 仅更新 RAM |
+| `FF FF FF FF FF FF FF E1` | 关闭 AUX，恢复温度回复 | 仅更新 RAM |
+| `FF FF FF FF FF FF FF E2` | 开启绕组温度观测器 | 更新 RAM，后台保存 |
+| `FF FF FF FF FF FF FF E3` | 关闭绕组温度观测器 | 更新 RAM，后台保存 |
+| `FF FF FF FF FF FF FF E4` | 开启弱磁 | 更新 RAM，后台保存 |
+| `FF FF FF FF FF FF FF E5` | 关闭弱磁 | 更新 RAM，后台保存 |
+| `FF FF FF FF FF FF FF E6` | 设置下次上电的老化测试使能 | 更新 RAM，后台保存 |
+| `FF FF FF FF FF FF FF E7` | 清除老化测试使能 | 更新 RAM，后台保存 |
+| `FF FF FF FF FF FF FF E8` | 查询开关、保存进度和老化状态 | 只查询 |
+
+`E2` 只设置观测器开关，估算功能需要该型号有有效热模型，且观测器已经初始化。`E6` 设置下次上电的使能位，并保留历史故障。`E7` 在老化运行中请求停机并返回菜单。工厂老化锁定时，`E6/E7` 被拒绝。
+
+确认帧的 CAN ID 为 `0x7D0 | can_id`，DLC 为 8。收到确认帧可核对命令和当前状态。需要持久化的命令应在电机解除使能后用 `E8` 查询，两个保存标志均为 0 时表示没有待保存或保存失败。若保存失败，可重发相同的开关命令以重新安排保存。
+
+| 字节 | 内容 |
+| --- | --- |
+| `data[0]` | 固定 `0xA5` |
+| `data[1]` | bit0 AUX，bit1 温度观测器，bit2 弱磁，bit3 老化使能，bit4–5 保留，bit6 待保存，bit7 保存失败。标志置位时为 1 |
+| `data[2]` | 本次命令字节 `XX` |
+| `data[3]` | `0` 已处理，`1` 工厂老化锁定 |
+| `data[4..7]` | 与寄存器 `0x24` 相同的老化状态，按小端 `uint32_t` 解析 |
+
+例如对节点 1 在 `0x001` 发送 `FF FF FF FF FF FF FF E0`，在 `0x7D1` 核对 `A5` 帧的命令字节为 `E0`、结果为 `00`、`data[1]` 的 bit0 为 1。`E0` 至 `E8` 只回复确认帧，不推进 AUX 轮询或刷新电机控制超时。
+
+查询节点 1 的老化状态时，在 `0x001` 发送 `FF FF FF FF FF FF FF E8`。在 `0x7D1` 接收 `A5 <flags> E8 00 <b0> <b1> <b2> <b3>`，按小端 `uint32_t` 解析最后四字节。`flags` 的 bit3 表示老化测试使能状态。
+
+#### 其他特殊控制帧
+
+| 完整数据（8 字节，十六进制） | 功能 |
+| --- | --- |
+| `FF FF FF FF FF FF FF FC` | 请求使能 |
+| `FF FF FF FF FF FF FF FD` | 请求返回菜单 |
+| `FF FF FF FF FF FF FF FE` | 在菜单状态设置并保存零位 |
+| `FF FF FF FF FF FF FF FB` | 在菜单状态允许 CAN 终端日志转发，并保存 |
+| `FF FF FF FF FF FF FF FA` | 在菜单状态禁止 CAN 终端日志转发，并保存 |
+| `FF FF FF FF FF FF FF F0` | 关闭普通电机的 ENCO 闭环，并保存 |
+| `FF FF FF FF FF FF FF F1` | 开启普通电机的 ENCO 闭环，并保存 |
+| `FF FF FF FF FF FF FF F2` | 开启电流测试 |
+| `FF FF FF FF FF FF FF F3` | 关闭电流测试 |
+| `FF FF FF FF FF FF FF F4` | 请求进入普通电机回差测试 |
+| `FF FF FF FF FF FF FF F5` | 关闭回差测试并请求返回电机模式 |
+| `FF FF FF FF FF FF FF 79` | 既有的老化测试切换命令 |
+
+这些命令在处理前先向 `master_id` 发送一帧普通 MIT 反馈。直接写 `can_id` 寄存器时，`master_id` 保持原值。启用上电同步 Bootloader 地址后，启动时会按同步后的节点地址重新设置回复 ID。
+
+启用 CAN 终端日志后，温度降额期间约每秒输出一条以 `TL` 开头的日志。日志通过 `0x7F0 | can_id` 分帧发送，包含电机与板温降额系数以及温度读数。
 
 ### 温度回复与 13 项 AUX 回复
 
-有效 MIT 控制帧触发一帧 8 字节状态回复。两种模式的 `data[0]` 都是电机 `can_id`，`data[1..5]` 是基础反馈。普通电机使用位置、速度、扭矩，夹爪使用位移、速度和力。
+每个有效的 MIT 运动控制块触发一帧 8 字节回复。两种模式的 `data[0]` 都是电机 `can_id`，`data[1..5]` 是基础反馈。普通电机使用位置、速度、扭矩，夹爪使用位移、速度和力。
 
 | `mit_aux_enable` | `data[6]` | `data[7]` | 解析方式 |
 | --- | --- | --- | --- |
 | `0`（上电默认） | NTC1 | NTC2 | 各为 8 位，温度为 `raw × 180 / 255 − 30` °C |
 | `1` | AUX 高字节 | AUX 低字节 | 高 4 位为 `aux_id`，低 12 位为 `payload` |
 
-在运行中将 `0x6D`（`type=1`，`bool`）写为 `1` 即可开启 AUX。上电后需重新启用。寄存器命令的回复使用寄存器请求的 CAN ID，后续 MIT 状态回复使用 `master_id`。读写格式见[电机寄存器通信协议](register_protocol.md)。
+发送 `E0/E1` 或将 `0x6D`（`type=1`，`bool`）写为 `1/0` 以切换 AUX。上电后按需重新启用。寄存器命令在请求 CAN ID 上回复，普通 MIT 反馈在 `master_id` 上回复。 [电机寄存器通信协议](register_protocol.md)
 
-轮询顺序为 `0x0..0x9 → 0xA → 0xB → 0xF`，每 13 帧一轮。单项更新频率为 MIT 回复频率 ÷ 13。`0xA` 是 ENCI 位置，`0xB` 是 ENCO 位置。位置数据有效范围为 `0x000..0xFFE`，按 **4094** 作分母换算，`0xFFF` 表示该位置无效。各项量程、有效条件和心跳解析见 [MIT 轮询回复说明第 5.2 节](mit_polling_reply.md#52-155-15)。
+轮询顺序为 `0x0..0x9 → 0xA → 0xB → 0xF`，每 13 帧一轮，单项更新频率为 MIT 回复频率 ÷ 13。`0xA` 是 ENCI 位置，`0xB` 是 ENCO 位置。位置数据有效范围为 `0x000..0xFFE`，按 **4094** 作分母换算，`0xFFF` 表示位置无效。 [MIT 轮询回复说明第 5.2 节](mit_polling_reply.md#52-155-15)
