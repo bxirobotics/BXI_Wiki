@@ -56,6 +56,25 @@ Use the project directory that matches your startup method in the commands below
 
 ## Deployment Preparation for Simulation and the Real Robot
 
+### Before Running: Prepare the ROS 2 Binary Packages {#ros2-runtime}
+
+The control project depends on the ROS 2 binary packages provided by [bxi_ros2_pkg](https://github.com/bxirobotics/bxi_ros2_pkg). Confirm that ROS 2 Humble is installed and use binaries compatible with the host architecture and driver version. Run the following only for a first deployment where `/opt/bxi/bxi_ros2_pkg` does not yet exist:
+
+```bash
+sudo mkdir -p /opt/bxi
+sudo git clone https://github.com/bxirobotics/bxi_ros2_pkg.git /opt/bxi/bxi_ros2_pkg
+```
+
+Maintain existing deployments through their version-specific upgrade procedure; do not overwrite the directory. Then load the base environments and check that the package is visible:
+
+```bash
+source /opt/ros/humble/setup.bash
+source /opt/bxi/bxi_ros2_pkg/setup.bash
+ros2 pkg prefix communication
+```
+
+The command should return the installation path of `communication`. In each new terminal, source these two environments before sourcing the control project's `install/setup.bash` below. Resolve any failed command before continuing to launch.
+
 ### 0. Clone the Sonic Mod
 
 The Sonic Mod is maintained in a separate repository. On first deployment, clone it into the independent `/opt/bxi/mods/com.bxi.sonic` directory and confirm that the control project is configured to scan `/opt/bxi/mods`:
@@ -85,9 +104,16 @@ cd ~/bxi_ws/bxi_rl_controller_ros2_example
 git pull --ff-only
 bash build.sh
 source ./install/setup.bash
+ros2 pkg prefix remote_controller
+ros2 pkg prefix bxi_example_py_elf3
 ```
 
 `build.sh` builds the project. A successful build does not start the control program; launch it separately afterward. Build on first deployment or after relevant source changes. Daily startup does not require rebuilding. For prebuilt / App deployments, use the corresponding update procedure instead of the source build steps.
+
+!!! note "Missing install/setup.bash or remote_controller"
+    If `source ./install/setup.bash` reports `No such file or directory`, the current directory has no installation environment to load. Check the actual project directory first. For example, a source deployment may be under `/home/bxi/bxi_ws/bxi_rl_controller_ros2_example` rather than `/opt/bxi/bxi_rl_controller_ros2_example`. An existing project directory does not prove that it has been built or contains a prebuilt installation.
+
+    After confirming that this is the source project containing `build.sh`, follow the build steps above and source `./install/setup.bash` after a successful build. For prebuilt / App deployments, use their installation, repair or update procedure. Continue only after both `ros2 pkg prefix` commands return installation paths; otherwise, `ros2 launch remote_controller remote_controller_keyboard.launch.py` fails because the package is not installed or its environment is not loaded. The package name is `remote_controller`, with an underscore.
 
 !!! tip "Separate updates from operation"
     Do not build or replace the installation directory while a control process is running. Resolve uncommitted site-specific changes before updating. After the update, select the simulation or real-robot entry point below. Restarting hardware services is not a common deployment step for both targets.
@@ -130,6 +156,33 @@ This section describes the startup implementation in SONIC Mod 1.5.0. After ente
 This section applies only to a real ELF3. Use the robot startup method deployed at your site: remote controller, App or hardware launch. Run one corresponding control instance; do not add the PC simulation launch.
 
 If a source deployment uses `ros_elf_launch.service`, restart that service after updating and building according to the deployment procedure. For prebuilt / App deployments, use the App's start and stop controls. Do not make a real-robot service restart part of the PC simulation procedure.
+
+### Manually Start the Hardware and Control Policy {#manual-hardware-launch}
+
+For a manual hardware launch, first stop the existing control instance using your site's procedure, then launch as root. The commands below start the robot hardware and whole-body control policy. Replace the example path with the actual control project directory on the robot. After startup, use the remote controller to change modes as described below:
+
+```bash
+sudo -i
+source /opt/ros/humble/setup.bash
+source /opt/bxi/bxi_ros2_pkg/setup.bash
+cd /home/bxi/bxi_ws/bxi_rl_controller_ros2_example
+source ./install/setup.bash
+ros2 launch bxi_example_py_elf3 example_launch_demo_hw.py
+```
+
+`sudo -i` opens a new root shell, so source the environments again in that shell. Here, `~` refers to `/root`, which is why the example uses an absolute project path. Keep the launch terminal running and do not start another hardware launch or control service at the same time.
+
+If `bxi_robot_config_tool` has generated `/opt/bxi/robot_config.yaml`, the hardware launch reads it automatically. When the file is absent, built-in defaults apply. To specify the configuration explicitly, replace the previous `ros2 launch` command with the following; do not run both:
+
+```bash
+ros2 launch bxi_example_py_elf3 example_demo_hw.launch.py \
+  robot_config_file:=/opt/bxi/robot_config.yaml \
+  enable_head:=auto
+```
+
+`enable_head:=auto` uses `modules.head.enabled` in the configuration to decide whether to enable the head.
+
+### Enter Sonic with the Remote Controller
 
 1. Start ELF3 normally, confirm that the robot has completed its self-check, and use the remote controller to put the robot into walking mode. The robot should hold its normal standing posture.
 
