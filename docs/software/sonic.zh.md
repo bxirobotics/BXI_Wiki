@@ -56,6 +56,25 @@ title: Sonic 真机/仿真遥操
 
 ## 部署准备（仿真和真机通用）
 
+### 运行前：准备 ROS 2 二进制包 {#ros2-runtime}
+
+控制工程依赖 [bxi_ros2_pkg](https://github.com/bxirobotics/bxi_ros2_pkg) 提供的 ROS 2 二进制包。先确认已安装 ROS 2 Humble，并使用与本机架构、驱动版本匹配的二进制包。仅在 `/opt/bxi/bxi_ros2_pkg` 尚不存在的首次部署中执行：
+
+```bash
+sudo mkdir -p /opt/bxi
+sudo git clone https://github.com/bxirobotics/bxi_ros2_pkg.git /opt/bxi/bxi_ros2_pkg
+```
+
+已有部署按对应版本的升级流程维护，不要覆盖现有目录。然后加载基础环境并确认包可见：
+
+```bash
+source /opt/ros/humble/setup.bash
+source /opt/bxi/bxi_ros2_pkg/setup.bash
+ros2 pkg prefix communication
+```
+
+命令应返回 `communication` 包的安装路径。每个新终端都需要先加载这两层环境，再加载下方控制工程的 `install/setup.bash`。任一步报错时先解决该错误，再继续启动。
+
 ### 0. 克隆 Sonic Mod
 
 Sonic Mod 独立维护在单独的仓库中。首次部署时，将其克隆到独立的 `/opt/bxi/mods/com.bxi.sonic`，并确认控制工程配置会扫描 `/opt/bxi/mods`：
@@ -85,9 +104,16 @@ cd ~/bxi_ws/bxi_rl_controller_ros2_example
 git pull --ff-only
 bash build.sh
 source ./install/setup.bash
+ros2 pkg prefix remote_controller
+ros2 pkg prefix bxi_example_py_elf3
 ```
 
 `build.sh` 用于编译，成功结束后还需要启动控制程序。首次部署或相关源码变更后编译；日常启动不需要重复编译。预编译 / App 部署使用对应的更新流程，不要直接套用源码编译步骤。
+
+!!! note "找不到 install/setup.bash 或 remote_controller"
+    `source ./install/setup.bash` 报 `No such file or directory`，表示当前目录下没有可加载的安装环境。先检查实际工程目录；例如源码部署可能位于 `/home/bxi/bxi_ws/bxi_rl_controller_ros2_example`，而不是 `/opt/bxi/bxi_rl_controller_ros2_example`。目录存在不代表已经完成编译或包含预编译安装包。
+
+    确认使用的是包含 `build.sh` 的源码工程后，执行上述编译步骤，并在成功后重新 `source ./install/setup.bash`。预编译 / App 部署则使用对应的安装、修复或更新流程。只有两个 `ros2 pkg prefix` 都返回安装路径后才继续启动；否则 `ros2 launch remote_controller remote_controller_keyboard.launch.py` 会因包未安装或环境未加载而失败。包名为 `remote_controller`，其中是下划线。
 
 !!! tip "更新与运行分开"
     不要在已有控制进程运行时编译和替换其安装目录。存在未提交修改时先处理现场配置，再更新。更新结束后，根据运行目标选择下方的仿真或真机入口；部署阶段不统一重启硬件服务。
@@ -132,6 +158,32 @@ python3 -m pip install \
 
 如果源码部署采用 `ros_elf_launch.service`，更新编译后按该部署流程重启服务；预编译 / App 部署使用 App 的启动和停止入口。不要把真机服务重启命令放进 PC 仿真的必经流程。
 
+### 手动启动硬件与控制策略 {#manual-hardware-launch}
+
+需要手动硬件 launch 时，先按现场流程停止已有控制实例，再使用 root 用户启动。以下命令会启动机器人硬件和全身控制策略；将示例路径替换为本机实际控制工程目录，完成启动后再进行下方的遥控器模式切换：
+
+```bash
+sudo -i
+source /opt/ros/humble/setup.bash
+source /opt/bxi/bxi_ros2_pkg/setup.bash
+cd /home/bxi/bxi_ws/bxi_rl_controller_ros2_example
+source ./install/setup.bash
+ros2 launch bxi_example_py_elf3 example_launch_demo_hw.py
+```
+
+`sudo -i` 会进入新的 root shell，需要在该 shell 中重新加载环境；此时 `~` 指向 `/root`，所以示例使用绝对工程路径。保持启动终端运行，不要同时启动另一份硬件 launch 或控制服务。
+
+如果已通过 `bxi_robot_config_tool` 生成 `/opt/bxi/robot_config.yaml`，硬件 launch 会自动读取该文件；文件不存在时使用内置默认值。需要显式指定配置时，可用下面的命令替代上一条 `ros2 launch`，不要同时运行两条：
+
+```bash
+ros2 launch bxi_example_py_elf3 example_demo_hw.launch.py \
+  robot_config_file:=/opt/bxi/robot_config.yaml \
+  enable_head:=auto
+```
+
+`enable_head:=auto` 根据配置中的 `modules.head.enabled` 决定是否启用头部。
+
+### 使用遥控器进入 Sonic
 
 1. 正常启动 ELF3，确认机器人已完成自检，并使用遥控器让机器人进入行走模式。此时机器人应保持正常站立姿态。
 
