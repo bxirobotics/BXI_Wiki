@@ -1,6 +1,6 @@
 site_name: BXI_Wiki
 site_description: BXI Robotics documentation for ELF3 humanoid robots, joint actuators, CAN/CANFD communication, control software, operation and developer integration.
-site_url: https://wiki.bxirobotics.com
+site_url: &public_site_url https://wiki.bxirobotics.com/
 copyright: Copyright &copy; 2022-2026 BXI Robotics
 
 theme:
@@ -98,12 +98,15 @@ plugins:
   - i18n:
       docs_structure: suffix
       fallback_to_default: true
+      # mkdocs serve replaces the top-level site_url with its listen address.
       languages:
         - locale: zh
           name: 简体中文
+          site_url: *public_site_url
         - locale: en
           default: true
           name: English
+          site_url: *public_site_url
   - awesome-nav
   - git-revision-date-localized:
       enable_creation_date: true
