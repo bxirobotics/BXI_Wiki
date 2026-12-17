@@ -253,7 +253,7 @@ REG_WRITE 请求：
 | `0x6A` | `kp_max` | `float` | 只读 | 夹爪 `kp` 编码上限为 `5` |
 | `0x6B` | `kd_max` | `float` | 只读 | 夹爪 `kd` 编码上限为 `1` |
 | `0x6D` | `mit_aux_enable` | `bool` | 运行中可读写 | `data[6..7]` 切换为 AUX 轮询 |
-| `0x7C` | `config_version` | `version` | 只读 | 配置布局版本 |
+| `0x7C` | `config_version` | `version` | 只读 | 配置布局版本。1.5 回复还包含[芯片版本代号](../actuators/register_protocol.md#chip-version-read)。 |
 
 ### 7.3 写入配置的通信范围
 

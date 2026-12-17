@@ -243,7 +243,7 @@ The permissions below apply to the current 1.5-series interface. [1.5 Gripper Re
 | `0x6A` | `kp_max` | `float` | Read only | Gripper `kp` encoding maximum of `5` |
 | `0x6B` | `kd_max` | `float` | Read only | Gripper `kd` encoding maximum of `1` |
 | `0x6D` | `mit_aux_enable` | `bool` | Runtime read/write | Switches `data[6..7]` to AUX polling |
-| `0x7C` | `config_version` | `version` | Read only | Configuration layout version |
+| `0x7C` | `config_version` | `version` | Read only | Configuration layout version. The series 1.5 reply also includes the [chip version code](../actuators/register_protocol.md#chip-version-read). |
 
 ### 7.3 Register Write Levels
 

@@ -171,6 +171,27 @@ After reading `0x60`, if the reply is:
 
 `value_type=0` means `int32_t`, and `value_raw=0x00000001`, so the current `can_id = 1`.
 
+### 3.4 Reading the Series 1.5 Chip Version { #chip-version-read }
+
+Use `REG_READ` to read the read-only register `0x7C` (`config_version`). Both standard motors and grippers return the current RAM configuration version and the chip version code used by the firmware. In the 8-byte reply, check `status=0` and `value_type=4` before decoding the following bytes.
+
+| Reply byte | Meaning |
+| --- | --- |
+| `data[4]` | Configuration minor version, `0x05` for `1.5` |
+| `data[5]` | Configuration major version, `0x01` for `1.5` |
+| `data[6]` | Chip version code. `0x01` means **version A**, and `0x02` means **version B** |
+| `data[7]` | Reserved, set to `0x00` |
+
+These are the complete CAN frames for node `1`. For other nodes, calculate the CAN ID by taking the bitwise OR of `0x170` and the node ID.
+
+| Direction | CAN ID | DLC | Data |
+| --- | --- | ---: | --- |
+| Read request | `0x171` | 4 | `7C 00 00 00` |
+| Version A reply | `0x171` | 8 | `00 04 00 00 05 01 01 00` |
+| Version B reply | `0x171` | 8 | `00 04 00 00 05 01 02 00` |
+
+After decoding `data[4..7]` as little-endian `value_raw`, use `value_raw & 0xFFFF` to check the configuration version. Both replies yield `0x0105` (`1.5`). Use `(value_raw >> 16) & 0xFF` to extract the chip version code.
+
 ## 4. Write Sending and Parsing
 
 Use `REG_WRITE` to write a register; `cmd = 0x18`. Writing normally changes only the configuration value in RAM. To keep the value after power-off, send `REG_SAVE` afterwards. See the matching register map for runtime parameters and automatic-save exceptions.
