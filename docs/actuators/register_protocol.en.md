@@ -215,6 +215,7 @@ Access level `0` permits writes during operation; levels `1` and `2` permit writ
 
 | Address | Parameter | Write condition |
 | --- | --- | --- |
+| `0x06` | `motor_inertia` | Must be a finite, non-negative physical inertia in `kg·m²` |
 | `0x3D` | `velocity_filter_cutoff_hz` | `0.1 ≤ value ≤ 1000` Hz; a successful write refreshes the velocity filter immediately |
 | `0x3E` | `field_weaken_coefficient` | `0.1 ≤ value ≤ 0.95` |
 | `0x3F` | `field_weaken_d_limit` | `-150 ≤ value ≤ -0.1` A |
@@ -287,7 +288,7 @@ data[0..3] = status | (3 << 8)
 data[4..7] = (writable_count << 16) | register_count
 ```
 
-Here `value_type=3`, so `value_raw` is parsed as `uint32_t`. For example, `value_raw = 0x00280036` means `0x0036 = 54` public registers and `0x0028 = 40` non-read-only registers; the latter is not the number writable in the current state. The current series 1.5 interface reports `0x0037003E` for standard AC4754 motors (62/55) and `0x00300039` for grippers (57/48), where the decimal pairs are total/non-read-only counts.
+Here `value_type=3`, so `value_raw` is parsed as `uint32_t`. For example, `value_raw = 0x00280036` means `0x0036 = 54` public registers and `0x0028 = 40` non-read-only registers; the latter is not the number writable in the current state. The current series 1.5 interface reports `0x0038003F` for standard motors (63/56) and `0x0031003A` for grippers (58/49), where the decimal pairs are total/non-read-only counts.
 
 ## 7. Version Differences and Register Map Selection
 
