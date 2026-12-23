@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - master
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -14,8 +15,8 @@ concurrency:
 
 jobs:
   deploy:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+    runs-on: [self-hosted, linux, x64, local-ota]
+    timeout-minutes: 10
 
     steps:
       - name: Checkout repository
@@ -24,98 +25,18 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Sync source files and restart MkDocs
+      - name: Sync source files locally and restart MkDocs
         shell: bash
-        env:
-          SERVER_HOST: ${{ secrets.SERVER_HOST }}
-          SERVER_USER: ${{ secrets.SERVER_USER }}
-          SERVER_SSH_KEY: ${{ secrets.SERVER_SSH_KEY }}
-          SERVER_PORT: ${{ secrets.SERVER_PORT }}
         run: |
           set -euo pipefail
-          : "${SERVER_HOST:?SERVER_HOST is required}"
-          : "${SERVER_USER:?SERVER_USER is required}"
-          : "${SERVER_SSH_KEY:?SERVER_SSH_KEY is required}"
-          port="${SERVER_PORT:-22}"
-          [[ "$port" =~ ^[0-9]+$ ]] || { echo 'SERVER_PORT must be numeric' >&2; exit 1; }
-          command -v rsync >/dev/null
-
-          umask 077
-          ssh_dir=$(mktemp -d)
-          trap 'rm -rf -- "$ssh_dir"' EXIT
-          printf '%s\n' "$SERVER_SSH_KEY" > "$ssh_dir/key"
-          ssh-keyscan -T 15 -p "$port" "$SERVER_HOST" > "$ssh_dir/known_hosts"
-          ssh_options=(
-            -i "$ssh_dir/key" -p "$port"
-            -o BatchMode=yes -o IdentitiesOnly=yes
-            -o StrictHostKeyChecking=yes
-            -o "UserKnownHostsFile=$ssh_dir/known_hosts"
-            -o ConnectTimeout=15
-          )
-          printf -v rsync_ssh '%q ' ssh "${ssh_options[@]}"
-          remote="${SERVER_USER}@${SERVER_HOST}"
-
-          sync_mode=$(ssh "${ssh_options[@]}" "$remote" '
-            set -e
-            mkdir -p /opt/1panel/apps/mkdocs-material/mkdocs-material/data/
-            if command -v rsync >/dev/null 2>&1; then
-              printf "rsync\n"
-            else
-              printf "archive\n"
-            fi
-          ')
-
-          case "$sync_mode" in
-            rsync)
-              echo 'Using rsync checksum-based incremental sync.'
-              # Checkout timestamps change even for unchanged media.
-              # Named sources scope deletions to repository-managed directories.
-              rsync --archive --no-owner --no-group --checksum --compress \
-                --delete-delay --delay-updates --stats --timeout=120 \
-                --exclude='__pycache__/' --exclude='*.pyc' \
-                --rsh="$rsync_ssh" \
-                docs overrides hooks .git mkdocs.yml requirements.txt \
-                "$remote:/opt/1panel/apps/mkdocs-material/mkdocs-material/data/"
-              ;;
-            archive)
-              echo 'Remote rsync is unavailable; using a full archive over SSH.'
-              tar -czf "$ssh_dir/site.tar.gz" \
-                --exclude='__pycache__' --exclude='*.pyc' \
-                docs overrides hooks .git mkdocs.yml requirements.txt
-              extract_script=$(cat <<'REMOTE'
-          set -eu
-          target=/opt/1panel/apps/mkdocs-material/mkdocs-material/data
-          stage=$(mktemp -d "$target/.deploy-XXXXXX")
-          trap 'rm -rf -- "$stage"' EXIT
-          tar -xzf - -C "$stage"
-          for path in docs overrides hooks .git mkdocs.yml requirements.txt; do
-            test -e "$stage/$path"
-          done
-          # Replace only managed paths, after the complete archive has been extracted.
-          for path in docs overrides hooks .git mkdocs.yml requirements.txt; do
-            rm -rf -- "$target/$path"
-            mv -- "$stage/$path" "$target/$path"
-          done
-          REMOTE
-              )
-              ssh "${ssh_options[@]}" "$remote" "$extract_script" < "$ssh_dir/site.tar.gz"
-              ;;
-            *)
-              echo 'Unexpected sync mode returned by the deployment server.' >&2
-              exit 1
-              ;;
-          esac
-
-          ssh "${ssh_options[@]}" "$remote" '
-            cd /opt/1panel/apps/mkdocs-material/mkdocs-material/ &&
-            docker compose restart
-          '
+          sudo /usr/local/bin/bxi-deploy-wiki.sh "$PWD"
 
       - name: Verify public video range requests
         shell: bash
         env:
           VIDEO_CHECK_URL: https://wiki.bxirobotics.com/assets/elf3/developer/navigation/relocalize-robot-demo.mp4
         run: |
+          unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY
           python3 - <<'PY'
           import os
           import re
