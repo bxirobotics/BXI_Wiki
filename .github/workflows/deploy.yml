@@ -43,10 +43,10 @@ jobs:
           import time
           from urllib.request import Request, urlopen
 
-          url = os.environ['VIDEO_CHECK_URL'] + '?deploy=' + os.environ['GITHUB_SHA']
+          base_url = os.environ['VIDEO_CHECK_URL'] + '?deploy=' + os.environ['GITHUB_SHA']
           for attempt in range(12):
               try:
-                  request = Request(url, headers={'Range': 'bytes=0-1', 'Cache-Control': 'no-cache'})
+                  request = Request(f'{base_url}&try={attempt}', headers={'Range': 'bytes=0-1', 'Cache-Control': 'no-cache'})
                   with urlopen(request, timeout=10) as response:
                       status = response.status
                       content_range = response.headers.get('Content-Range', '')
