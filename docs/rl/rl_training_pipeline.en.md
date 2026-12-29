@@ -9,7 +9,7 @@ title: Whole-Body Motion Tracking
 This guide is intended for engineering teams developing whole-body motion imitation reinforcement learning (RL) policies for custom humanoid or bipedal URDF robot models. It covers the end-to-end workflow from model asset derivation, monocular RGB video motion capture, kinematic retargeting, reference trajectory cleaning, and policy training to CPU MuJoCo Sim2Sim validation and Sim2Real deployment handoff. It is based on open-source toolchains and the BXI ROS 2 control framework, and does not cover low-level motor firmware calibration or proprietary motion-capture hardware setup.
 
 - Online video motion capture service: [BXI Online Video Mocap](https://mocap.bxirobotics.com/)
-- Motion retargeting framework: [YanjieZe/GMR](https://github.com/YanjieZe/GMR)
+- Motion retargeting framework: [MelodyAI/GMR](https://github.com/MelodyAI/GMR)
 - Single-motion RL training (BeyondMimic): [HybridRobotics/whole_body_tracking](https://github.com/HybridRobotics/whole_body_tracking)
 - Multi-motion RL training (SuperMimic): [HybridRobotics/supermimic](https://github.com/HybridRobotics/supermimic)
 - Sim2Sim and real-robot control framework: [bxirobotics/bxi_controller_ros2](https://github.com/bxirobotics/bxi_controller_ros2)
@@ -26,7 +26,7 @@ This guide is intended for engineering teams developing whole-body motion imitat
 | Operating system | Ubuntu Linux (see the [ELF3 Motion Control Development Guide](../elf3/developer/motioncontrol.md) for the ROS 2 control environment) |
 | Input model assets | Custom robot `URDF` (`.urdf`) and complete 3D meshes (`.stl` / `.obj`) with accurate masses, inertias, and joint limits |
 | Motion capture source | Monocular RGB demonstration video (recommended: 1080p, constant 30 FPS, `.mp4`), exported as `.npz` via [mocap.bxirobotics.com](https://mocap.bxirobotics.com/) |
-| Retargeting environment | Runs on CPU; `YanjieZe/GMR` (MuJoCo + Mink, Python / `uv` dependency management) with legitimately licensed SMPL-X body model files |
+| Retargeting environment | Runs on CPU; `MelodyAI/GMR` (MuJoCo + Mink, Python 3.10 / Conda + `pip install -e .`) with legitimately licensed SMPL-X body model files |
 | Policy training hardware | NVIDIA GPU workstation; Isaac Lab v2.1.0 for the single-motion track, or `mjlab` + MuJoCo Warp (managed with `uv`) for the multi-motion track |
 | Sim2Sim validation environment | Linux PC + ROS 2 + `bxi_ros2_pkg` + `bxi_controller_ros2` (CPU MuJoCo node and ONNX inference node) |
 
@@ -38,7 +38,7 @@ The engineering pipeline for whole-body motion tracking on a custom URDF consist
 flowchart TD
     S0["1. Robot Model Asset Preparation (URDF to MJCF .xml / USD .usd)"]
     S1["2. Monocular RGB Capture and Online Mocap (mocap.bxirobotics.com to .npz)"]
-    S2["3. Motion Retargeting (YanjieZe/GMR outputs robot .pkl)"]
+    S2["3. Motion Retargeting (MelodyAI/GMR outputs robot .pkl)"]
     S3["4. Data Cleaning and Physical Refinement (Filter / Grounding / Self-Collision / CoM / Foot Skate)"]
     DEC{"5. Policy Training Track Selection"}
     S4A["5.1 Single-Motion Training: BeyondMimic (Isaac Lab v2.1.0 + RSL-RL PPO)"]
@@ -146,28 +146,28 @@ Two standard 3D parametric human skeleton formats are widely used and must be di
 
 ## 3. Motion Retargeting (GMR)
 
-The retargeting stage uses the open-source framework **GMR** (General Motion Retargeting, [YanjieZe/GMR](https://github.com/YanjieZe/GMR) | [arXiv:2510.02252](https://arxiv.org/abs/2510.02252)). Built on **MuJoCo** and **Mink** differential inverse kinematics (running in real time on CPU), GMR applies body-part-level Non-Uniform Local Scaling and a two-stage hierarchical IK solver—first aligning the root, torso, and coarse limb poses, then refining foot and hand end-effector poses—to map human skeleton motion onto the target robot kinematic tree.
+The retargeting stage uses the open-source framework **GMR** (General Motion Retargeting, [MelodyAI/GMR](https://github.com/MelodyAI/GMR) | [arXiv:2510.02252](https://arxiv.org/abs/2510.02252)). Built on **MuJoCo** and **Mink** differential inverse kinematics (running in real time on CPU), GMR applies body-part-level Non-Uniform Local Scaling and a two-stage hierarchical IK solver—first aligning the root, torso, and coarse limb poses, then refining foot and hand end-effector poses—to map human skeleton motion onto the target robot kinematic tree. `MelodyAI/GMR` ships with built-in BXI `elf3` assets and multi-format IK configs, ready to use directly for ELF3 or as a reference template for custom robots.
 
-`GMR` natively supports the following input formats:
+`MelodyAI/GMR` natively supports the following input formats:
 
 - **SMPL-X / AMASS / OMOMO** (`.npz` / `.pkl`, via `scripts/smplx_to_robot.py` and batch script `scripts/smplx_to_robot_dataset.py`; place legitimately licensed SMPL-X body model files such as `SMPLX_NEUTRAL.pkl` under `assets/body_models/smplx/` before running);
-- **BVH** (offline mocap formats such as LAFAN1, Nokov, and Xsens, via `bvh_to_robot.py`);
-- **FBX** (e.g., OptiTrack captures converted to `.pkl` via `third_party/poselib/fbx_importer.py`).
+- **BVH** (offline mocap formats such as LAFAN1, Nokov, and SOMA via `scripts/bvh_to_robot.py --format <lafan1|nokov|soma>`, and Xsens offline BVH via `scripts/xsens_bvh_to_robot.py`);
+- **FBX** (e.g., OptiTrack captures converted to `.pkl` via `third_party/poselib/fbx_importer.py` and retargeted via `scripts/fbx_offline_to_robot.py`).
 
 !!! warning "Verify SMPL-H vs. SMPL-X keys and coordinate axes before running GMR"
-    First check whether the `.npz` downloaded from `mocap.bxirobotics.com` is already in a `GMR`-compatible SMPL-X (Z-up) layout. If the file uses raw SMPL-H (52 joints, `poses`/`trans`, Y-up), do not naively truncate or zero-pad between 52-joint and 55-joint dimensions.
+    `load_smplx_file` in `MelodyAI/GMR` already normalizes packed AMASS `.npz` files—automatically extracting `root_orient = poses[:, :3]` and `pose_body = poses[:, 3:66]` from a 2D `(N, >=66)` `poses` array and accepting `mocap_framerate`—provided `trans`, `betas`, and `gender` are present and the trajectory is in the **Z-up** coordinate convention.
 
-    Instead, flatten `poses` and extract the core body joints explicitly (e.g., `root_orient = poses[:, :3]`, `pose_body = poses[:, 3:66]`), and rotate global orientation and root translation from Y-up to Z-up. If dexterous hand joints are required, apply a proper SMPL-H-to-SMPL-X topology conversion.
+    Before retargeting, inspect the `.npz` downloaded from `mocap.bxirobotics.com`. If the file is raw Y-up SMPL-H (e.g., 3D `(T, 52, 3)` `poses`, missing `gender`, or Y-up coordinates), do not naively truncate or zero-pad between 52-joint and 55-joint dimensions; flatten `poses`, populate the required keys, and rotate global orientation and root translation from Y-up to Z-up. If dexterous hand joints are required, apply a proper SMPL-H-to-SMPL-X topology conversion.
 
 ### 3.1 Four-Step Custom Robot Integration
 
-Replace `<your_robot>` below with a lowercase identifier for your custom robot.
+Replace `<your_robot>` below with a lowercase identifier for your custom robot (if targeting BXI ELF3, you can use the built-in `--robot elf3` configuration directly).
 
-1. **Deploy MJCF assets**: `GMR` loads MuJoCo `MJCF` (`.xml`) directly rather than raw URDF. Place your validated custom `.xml` from Section 1 (confirming `<freejoint/>` on the root link along with accurate joint limits and collision geoms) and mesh files into `assets/<your_robot>/`.
+1. **Deploy MJCF assets**: `GMR` loads MuJoCo `MJCF` (`.xml`) directly rather than raw URDF. Place your validated custom `.xml` from Section 1 (confirming `<freejoint/>` on the root link along with accurate joint limits and collision geoms) and mesh files into `assets/<your_robot>/` (see the built-in `assets/elf3/xml/elf3.xml` as a reference).
 
-2. **Create and tune the IK configuration file**: Under `general_motion_retargeting/ik_configs/`, copy the closest existing template (such as `smplx_to_g1.json`) to `smplx_to_<your_robot>.json`, and update these key fields for your XML:
-    - `robot_root_name`: root link name in your robot XML (e.g., `"pelvis"` or `"base_link"`); keep `human_root_name` as `"pelvis"`.
-    - `human_height_assumption` (e.g., `1.8`) and `human_scale_table`: tune per-segment non-uniform scaling factors for thighs, shins, torso, upper arms, and forearms to eliminate stride anomalies or foot skating caused by human-to-robot limb proportion differences.
+2. **Create and tune the IK configuration file**: Under `general_motion_retargeting/ik_configs/`, copy the closest existing template (such as `smplx_to_elf3.json` or `smplx_to_g1.json`) to `smplx_to_<your_robot>.json`, and update these key fields for your XML:
+    - `robot_root_name`: root link name in your robot XML (e.g., `"pelvis"`, `"torso_link"`, or `"base_link"`); keep `human_root_name` as `"pelvis"`.
+    - `human_height_assumption` (e.g., `1.8`), `human_scale_table`, and optional `root_horizontal_scale` (default `1.0`, decoupling horizontal XY root displacement scaling from vertical pelvis Z scaling): tune per-segment non-uniform scaling factors for thighs, shins, torso, upper arms, and forearms to eliminate stride anomalies or foot skating caused by human-to-robot limb proportion differences.
     - `use_ik_match_table1` / `use_ik_match_table2` and `ik_match_table1` / `ik_match_table2`: define tracking pairs between robot links and human body segments using the format:
 
         ```text
@@ -176,23 +176,24 @@ Replace `<your_robot>` below with a lowercase identifier for your custom robot.
 
         Note that `[w, x, y, z]_quat_offset` uses **scalar-first (`wxyz`)** quaternion order to correct local axis misalignment between robot links and the human skeleton. If arms or thighs intrude into the torso during preview, add outward clearance via `[x, y, z]_offset`.
 
-3. **Register the robot in `params.py`**: Edit `general_motion_retargeting/params.py` and register `<your_robot>` in all three dictionaries:
+3. **Register the robot in `params.py` and entry scripts**: Edit `general_motion_retargeting/params.py` to register `<your_robot>` in all four dictionaries, and add `<your_robot>` to the `--robot` `choices` list in `scripts/smplx_to_robot.py` (or the corresponding entry script):
     - `ROBOT_XML_DICT`: path to the `.xml` file inside `assets/<your_robot>/`;
-    - `IK_CONFIG_DICT`: path to the JSON config from Step 2 under the corresponding input format key (e.g., `"smplx"` or `"bvh_..."`);
-    - `ROBOT_BASE_DICT`: robot root link name.
+    - `IK_CONFIG_DICT`: path to the JSON config from Step 2 under the corresponding input format key (e.g., `"smplx"`, `"bvh_lafan1"`, or `"bvh_soma"`);
+    - `ROBOT_BASE_DICT`: robot root link name;
+    - `VIEWER_CAM_DISTANCE_DICT`: default camera distance for the MuJoCo preview viewer (e.g., `2.0` or `3.0`).
 
-4. **Run retargeting and visually inspect**: Launch the real-time MuJoCo preview and save the retargeted trajectory (replace placeholders with local paths):
+4. **Run retargeting and visually inspect**: Inside your Python environment where `pip install -e .` has been installed, launch the real-time MuJoCo preview and save the retargeted trajectory (replace placeholders with local paths):
 
     ```bash
     # Run single-clip retargeting and preview at native speed in MuJoCo
-    uv run scripts/smplx_to_robot.py \
+    python scripts/smplx_to_robot.py \
       --smplx_file <input_motion.npz> \
       --robot <your_robot> \
       --save_path <output.pkl> \
       --rate_limit
     ```
 
-    Inspect torso orientation, limb alignment, sole height, and body clearances in the viewer. Iteratively tune `human_scale_table`, weights, and offsets until no obvious distortion or interpenetration remains.
+    `scripts/smplx_to_robot.py` enables per-frame SMPL-X foot grounding by default (adjustable via `--ground_clearance`, default `0.058` m, or disabled via `--no_offset_to_ground` to preserve airborne jump heights). Inspect torso orientation, limb alignment, sole height, and body clearances in the viewer, and iteratively tune `human_scale_table`, weights, and offsets until no obvious distortion or interpenetration remains. The repository also includes `scripts/motion_postprocess.py` (preview-level quality diagnostics and smoothing post-processing) and `scripts/batch_gmr_pkl_to_csv.py` (batch conversion to BeyondMimic `.csv`).
 
 ### 3.2 Retargeted `.pkl` Fields and Conventions
 
@@ -202,7 +203,7 @@ The `.pkl` file exported by `GMR` is a Python dictionary containing:
 |---|---|---|
 | `fps` | scalar | Trajectory sampling rate (`Hz`) |
 | `root_pos` | `(T, 3)` | World-frame root position (`m`) |
-| `root_rot` | `(T, 4)` | World-frame root orientation quaternion; explicitly verify `wxyz` vs. `xyzw` order before connecting downstream training frameworks |
+| `root_rot` | `(T, 4)` | World-frame root orientation quaternion; `smplx_to_robot.py` and `smplx_to_robot_dataset.py` save `xyzw`, whereas other scripts may keep `wxyz`—explicitly verify component order before connecting downstream training frameworks |
 | `dof_pos` | `(T, num_dof)` | Joint angle trajectory (`rad`), ordered by MJCF kinematic-tree depth-first traversal (DFS) |
 | `local_body_pos` / `link_body_list` | optional array / list | Local link positions and link name list; usually populated by batch dataset scripts, but may be `None` in single-file quick scripts |
 
@@ -463,7 +464,7 @@ Do not blindly increase training domain randomization. Audit deployment interfac
 ## References
 
 - [BXI Online Video Mocap Service](https://mocap.bxirobotics.com/)
-- [GMR Motion Retargeting Repository (YanjieZe/GMR)](https://github.com/YanjieZe/GMR)
+- [GMR Motion Retargeting Repository (MelodyAI/GMR)](https://github.com/MelodyAI/GMR)
 - [BeyondMimic Training Repository (HybridRobotics/whole_body_tracking)](https://github.com/HybridRobotics/whole_body_tracking)
 - [BeyondMimic C++ Deployment Repository (HybridRobotics/motion_tracking_controller)](https://github.com/HybridRobotics/motion_tracking_controller)
 - [SuperMimic Training Repository (HybridRobotics/supermimic)](https://github.com/HybridRobotics/supermimic)

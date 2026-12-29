@@ -9,7 +9,7 @@ title: 全身动作追踪训练
 本文面向基于自定义机器人 URDF 模型开展人形或双足全身动作模仿强化学习（RL）研发的工程团队，说明从模型资产派生、单目视频动捕、运动学重定向、参考轨迹清洗、策略训练到 CPU MuJoCo Sim2Sim 验证及 Sim2Real 部署衔接的端到端流程。本文以开源通用工具链与 BXI 控制框架为基准，不覆盖底层电机固件标定或特定商业动捕硬件校准。
 
 - 在线视频动捕服务：[BXI 在线视频动捕](https://mocap.bxirobotics.com/)
-- 动作重定向框架：[YanjieZe/GMR](https://github.com/YanjieZe/GMR)
+- 动作重定向框架：[MelodyAI/GMR](https://github.com/MelodyAI/GMR)
 - 单动作 RL 训练（BeyondMimic）：[HybridRobotics/whole_body_tracking](https://github.com/HybridRobotics/whole_body_tracking)
 - 多动作 RL 训练（SuperMimic）：[HybridRobotics/supermimic](https://github.com/HybridRobotics/supermimic)
 - Sim2Sim 与真机控制框架：[bxirobotics/bxi_controller_ros2](https://github.com/bxirobotics/bxi_controller_ros2)
@@ -26,7 +26,7 @@ title: 全身动作追踪训练
 | 操作系统 | Ubuntu Linux（ROS 2 控制环境参考 [ELF3 运动控制开发指南](../elf3/developer/motioncontrol.md)） |
 | 输入模型资产 | 自定义机器人 `URDF`（`.urdf`）及完整 3D 网格（`.stl` / `.obj`），包含真实质量、惯量与关节限位 |
 | 动捕数据来源 | 单目 RGB 示范视频（推荐 1080p、恒定 30 FPS、`.mp4`），经 [mocap.bxirobotics.com](https://mocap.bxirobotics.com/) 导出 `.npz` |
-| 重定向环境 | CPU 即可运行；`YanjieZe/GMR`（MuJoCo + Mink，Python / `uv` 管理依赖），需合法授权的 SMPL-X 人体模型文件 |
+| 重定向环境 | CPU 即可运行；`MelodyAI/GMR`（MuJoCo + Mink，Python 3.10 / Conda + `pip install -e .` 管理依赖），需合法授权的 SMPL-X 人体模型文件 |
 | 策略训练硬件 | NVIDIA GPU 工作站；单动作路线需 Isaac Lab v2.1.0，多动作路线需 `mjlab` + MuJoCo Warp（`uv` 管理依赖） |
 | Sim2Sim 验证环境 | Linux PC + ROS 2 + `bxi_ros2_pkg` + `bxi_controller_ros2`（CPU MuJoCo 节点与 ONNX 推理节点） |
 
@@ -38,7 +38,7 @@ title: 全身动作追踪训练
 flowchart TD
     S0["1. 机器人模型资产准备 (URDF 转 MJCF .xml / USD .usd)"]
     S1["2. 单目 RGB 视频采集与在线动捕 (mocap.bxirobotics.com 导出 .npz)"]
-    S2["3. 动作重定向 (YanjieZe/GMR 输出机器人 .pkl)"]
+    S2["3. 动作重定向 (MelodyAI/GMR 输出机器人 .pkl)"]
     S3["4. 数据清洗与物理可行性修正 (滤波 / 接地 / 自碰撞 / CoM / 脚滑)"]
     DEC{"5. 策略训练路线选型"}
     S4A["5.1 单动作训练 BeyondMimic (Isaac Lab v2.1.0 + RSL-RL PPO)"]
@@ -146,28 +146,28 @@ for k in d.files:
 
 ## 3. 动作重定向（GMR）
 
-动作重定向阶段使用开源框架 **GMR**（General Motion Retargeting，[YanjieZe/GMR](https://github.com/YanjieZe/GMR) | [arXiv:2510.02252](https://arxiv.org/abs/2510.02252)）。其核心实现基于 **MuJoCo** 与 **Mink** 微分逆运动学（CPU 即可实时求解），通过部位级非均匀局部缩放（Non-Uniform Local Scaling）与两阶段分层 IK（第一阶段对齐根节点、躯干与四肢宏观姿态，第二阶段细化足部与手部末端位姿），将人体骨架动作映射至目标机器人运动学树。
+动作重定向阶段使用开源框架 **GMR**（General Motion Retargeting，[MelodyAI/GMR](https://github.com/MelodyAI/GMR) | [arXiv:2510.02252](https://arxiv.org/abs/2510.02252)）。其核心实现基于 **MuJoCo** 与 **Mink** 微分逆运动学（CPU 即可实时求解），通过部位级非均匀局部缩放（Non-Uniform Local Scaling）与两阶段分层 IK（第一阶段对齐根节点、躯干与四肢宏观姿态，第二阶段细化足部与手部末端位姿），将人体骨架动作映射至目标机器人运动学树。`MelodyAI/GMR` 已内置 BXI `elf3` 模型资产与多格式 IK 配置，既可直接用于 ELF3，也可作为自定义机型接入的参考模板。
 
-`GMR` 原生支持以下输入格式：
+`MelodyAI/GMR` 原生支持以下输入格式：
 
 - **SMPL-X / AMASS / OMOMO**（`.npz` / `.pkl`，入口脚本 `scripts/smplx_to_robot.py` 与批量脚本 `scripts/smplx_to_robot_dataset.py`；运行前需将合法授权的 SMPL-X 人体模型文件如 `SMPLX_NEUTRAL.pkl` 放置于 `assets/body_models/smplx/`）；
-- **BVH**（LAFAN1、Nokov、Xsens 等离线动捕数据，入口脚本 `bvh_to_robot.py`）；
-- **FBX**（如 OptiTrack 数据，经 `third_party/poselib/fbx_importer.py` 转换为 `.pkl`）。
+- **BVH**（LAFAN1、Nokov、SOMA 离线动捕数据经 `scripts/bvh_to_robot.py --format <lafan1|nokov|soma>`；Xsens 离线数据经 `scripts/xsens_bvh_to_robot.py`）；
+- **FBX**（如 OptiTrack 数据，经 `third_party/poselib/fbx_importer.py` 转换为 `.pkl` 后由 `scripts/fbx_offline_to_robot.py` 重定向）。
 
 !!! warning "接入 GMR 前先核对 SMPL-H 与 SMPL-X 键值及坐标系"
-    先检查从 `mocap.bxirobotics.com` 下载的 `.npz` 是否已直接导出为 `GMR` 兼容的 SMPL-X（Z-up）结构。若文件为原始 SMPL-H（52 关节、`poses`/`trans`、Y-up 坐标系），不要对 52 关节与 55 关节维度直接做粗暴截断或零填充。
+    `MelodyAI/GMR` 的 `load_smplx_file` 已兼容部分打包格式的 AMASS `.npz`（当文件包含 `trans`、`betas`、`gender` 且 `poses` 为二维 `(N, >=66)` 时，会自动拆分 `root_orient = poses[:, :3]`、`pose_body = poses[:, 3:66]` 并兼容 `mocap_framerate` 键名），但仍要求数据遵循 **Z-up** 坐标系。
 
-    规范做法是先将 `poses` 展平后映射关键身体关节（如 `root_orient = poses[:, :3]`、`pose_body = poses[:, 3:66]`），并将全局姿态与平移由 Y-up 旋转变换至 Z-up 坐标系；若任务涉及灵巧手关节，须执行标准的 SMPL-H 至 SMPL-X 拓扑转换。
+    接入前请先核查从 `mocap.bxirobotics.com` 下载的 `.npz`。若文件为原始 Y-up SMPL-H（如三维 `(T, 52, 3)` 的 `poses`、缺少 `gender` 或处于 Y-up 坐标系），不要对 52 关节与 55 关节维度直接做粗暴截断或零填充，应先展平 `poses`、补齐必需键值并将全局朝向与平移由 Y-up 旋转变换至 Z-up；若任务涉及灵巧手关节，须执行标准的 SMPL-H 至 SMPL-X 拓扑转换。
 
 ### 3.1 自定义机器人接入四步流程
 
-以下示例中的 `<your_robot>` 请替换为自定义机型小写标识。
+以下示例中的 `<your_robot>` 请替换为自定义机型小写标识（若目标机型为 BXI ELF3，可直接使用仓库内置的 `--robot elf3` 配置）。
 
-1. **部署 MJCF 资产**：`GMR` 直接加载 MuJoCo `MJCF`（`.xml`）而非裸 URDF。将第 1 节验证通过的自定义机器人 `.xml`（确保根连杆包含 `<freejoint/>`，且关节限位与碰撞体准确）及网格文件放入 `assets/<your_robot>/`。
+1. **部署 MJCF 资产**：`GMR` 直接加载 MuJoCo `MJCF`（`.xml`）而非裸 URDF。将第 1 节验证通过的自定义机器人 `.xml`（确保根连杆包含 `<freejoint/>`，且关节限位与碰撞体准确）及网格文件放入 `assets/<your_robot>/`（可参考仓库内置的 `assets/elf3/xml/elf3.xml`）。
 
-2. **创建并调优 IK 配置文件**：在 `general_motion_retargeting/ik_configs/` 目录下，复制构型最接近的模板（如 `smplx_to_g1.json`）并重命名为 `smplx_to_<your_robot>.json`，参照自定义 XML 修改以下关键字段：
-    - `robot_root_name`：机器人 XML 根连杆名称（如 `"pelvis"` 或 `"base_link"`）；`human_root_name` 保持 `"pelvis"`。
-    - `human_height_assumption`（例如 `1.8`）与 `human_scale_table`：按大腿、小腿、躯干、上臂、前臂等部位调节非均匀缩放系数，消除人机肢长比例差异引起的步幅异常或脚滑。
+2. **创建并调优 IK 配置文件**：在 `general_motion_retargeting/ik_configs/` 目录下，复制构型最接近的模板（如 `smplx_to_elf3.json` 或 `smplx_to_g1.json`）并重命名为 `smplx_to_<your_robot>.json`，参照自定义 XML 修改以下关键字段：
+    - `robot_root_name`：机器人 XML 根连杆名称（如 `"pelvis"`、`"torso_link"` 或 `"base_link"`）；`human_root_name` 保持 `"pelvis"`。
+    - `human_height_assumption`（例如 `1.8`）、`human_scale_table` 与可选的 `root_horizontal_scale`（默认 `1.0`，将根节点水平 XY 位移缩放与骨盆 Z 轴高度缩放解耦）：按大腿、小腿、躯干、上臂、前臂等部位调节非均匀缩放系数，消除人机肢长比例差异引起的步幅异常或脚滑。
     - `use_ik_match_table1` / `use_ik_match_table2` 与 `ik_match_table1` / `ik_match_table2`：定义机器人连杆与人体关键部位的追踪规则，单条映射格式如下：
 
         ```text
@@ -176,23 +176,24 @@ for k in d.files:
 
         其中 `[w, x, y, z]_quat_offset` 采用**标量在前（`wxyz`）**四元数约定，用于消除机器人连杆局部坐标轴与人体骨架轴向的初始偏差；若可视化中出现手臂或大腿向躯干内侧侵入，可通过 `[x, y, z]_offset` 增加外扩安全间隙。
 
-3. **在 `params.py` 中注册机型**：编辑 `general_motion_retargeting/params.py`，将 `<your_robot>` 添加到以下三个字典：
+3. **在 `params.py` 与入口脚本中注册机型**：编辑 `general_motion_retargeting/params.py`，将 `<your_robot>` 添加到以下四个字典，并在 `scripts/smplx_to_robot.py` 等入口脚本的 `--robot` 参数 `choices` 列表中补充 `<your_robot>`：
     - `ROBOT_XML_DICT`：指向 `assets/<your_robot>/` 中的 `.xml` 路径；
-    - `IK_CONFIG_DICT`：在对应输入键（如 `"smplx"` 或 `"bvh_..."`）下登记步骤 2 的 JSON 路径；
-    - `ROBOT_BASE_DICT`：填写机器人根连杆名称。
+    - `IK_CONFIG_DICT`：在对应输入键（如 `"smplx"`、`"bvh_lafan1"`、`"bvh_soma"` 等）下登记步骤 2 的 JSON 路径；
+    - `ROBOT_BASE_DICT`：填写机器人根连杆名称；
+    - `VIEWER_CAM_DISTANCE_DICT`：设置 MuJoCo 预览窗口默认相机距离（如 `2.0` 或 `3.0`）。
 
-4. **执行重定向并可视化检查**：运行以下命令启动 MuJoCo 实时窗口预览并保存结果（将输入与输出路径替换为本机实际路径）：
+4. **执行重定向并可视化检查**：在已执行 `pip install -e .` 的 Python 环境中运行以下命令，启动 MuJoCo 实时窗口预览并保存结果（将输入与输出路径替换为本机实际路径）：
 
     ```bash
     # 执行单条动作重定向并在 MuJoCo 窗口中按原速预览
-    uv run scripts/smplx_to_robot.py \
+    python scripts/smplx_to_robot.py \
       --smplx_file <input_motion.npz> \
       --robot <your_robot> \
       --save_path <output.pkl> \
       --rate_limit
     ```
 
-    观察预览窗口中躯干朝向、四肢对齐度、足底高度与肢体间隙，迭代调整 `human_scale_table`、权重与偏移量，直至视觉上无明显扭曲或穿模。
+    `scripts/smplx_to_robot.py` 默认开启逐帧人体足底接地对齐（可通过 `--ground_clearance` 调节离地余量，默认 `0.058` m，或传入 `--no_offset_to_ground` 关闭以保留跳跃腾空高度）。观察预览窗口中躯干朝向、四肢对齐度、足底高度与肢体间隙，迭代调整 `human_scale_table`、权重与偏移量，直至视觉上无明显扭曲或穿模。仓库同时提供 `scripts/motion_postprocess.py`（预览级质量诊断与平滑后处理）及 `scripts/batch_gmr_pkl_to_csv.py`（批量导出 BeyondMimic 所需 `.csv`）。
 
 ### 3.2 重定向输出 `.pkl` 字段与约定
 
@@ -202,7 +203,7 @@ for k in d.files:
 |---|---|---|
 | `fps` | 标量 | 轨迹采样帧率（`Hz`） |
 | `root_pos` | `(T, 3)` | 世界坐标系下根节点位置（`m`） |
-| `root_rot` | `(T, 4)` | 世界坐标系下根节点旋转四元数；接入下游训练框架前必须显式核对 `wxyz` 与 `xyzw` 分量顺序 |
+| `root_rot` | `(T, 4)` | 世界坐标系下根节点旋转四元数；`smplx_to_robot.py` 与 `smplx_to_robot_dataset.py` 导出为 `xyzw`，其余脚本可能保留 `wxyz`，接入下游训练框架前必须显式核对分量顺序 |
 | `dof_pos` | `(T, num_dof)` | 关节角轨迹（`rad`），按 MJCF 运动学树深度优先遍历（DFS）顺序排列 |
 | `local_body_pos` / `link_body_list` | 可选数组 / 列表 | 各连杆局部位置与连杆名列表；批量数据集脚本通常会填充，单文件快速脚本中可能为 `None` |
 
@@ -463,7 +464,7 @@ ros2 launch bxi_example_py_elf3 example_dance.launch.py
 ## 参考资料
 
 - [BXI 在线视频动捕服务](https://mocap.bxirobotics.com/)
-- [GMR 动作重定向仓库（YanjieZe/GMR）](https://github.com/YanjieZe/GMR)
+- [GMR 动作重定向仓库（MelodyAI/GMR）](https://github.com/MelodyAI/GMR)
 - [BeyondMimic 训练仓库（HybridRobotics/whole_body_tracking）](https://github.com/HybridRobotics/whole_body_tracking)
 - [BeyondMimic C++ 部署仓库（HybridRobotics/motion_tracking_controller）](https://github.com/HybridRobotics/motion_tracking_controller)
 - [SuperMimic 训练仓库（HybridRobotics/supermimic）](https://github.com/HybridRobotics/supermimic)
