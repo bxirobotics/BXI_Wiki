@@ -1,10 +1,10 @@
 ---
-seo_title: "Custom URDF RL Training: Motion Retargeting, Data Cleaning, and Sim2Sim Validation"
+seo_title: "Whole-Body Motion Tracking Pipeline: Mocap Retargeting, Data Cleaning & Sim2Sim"
 description: "End-to-end whole-body motion imitation RL pipeline for custom URDF humanoid and bipedal robots, covering model asset conversion, monocular video mocap, GMR retargeting, trajectory cleaning, BeyondMimic and SuperMimic training, and CPU MuJoCo Sim2Sim validation."
-title: "Custom URDF RL Training"
+title: Whole-Body Motion Tracking
 ---
 
-# Custom URDF Motion Data Preparation and RL Training
+# Whole-Body Motion Tracking RL Training Pipeline
 
 This guide is intended for engineering teams developing whole-body motion imitation reinforcement learning (RL) policies for custom humanoid or bipedal URDF robot models. It covers the end-to-end workflow from model asset derivation, monocular RGB video motion capture, kinematic retargeting, reference trajectory cleaning, and policy training to CPU MuJoCo Sim2Sim validation and Sim2Real deployment handoff. It is based on open-source toolchains and the BXI ROS 2 control framework, and does not cover low-level motor firmware calibration or proprietary motion-capture hardware setup.
 
