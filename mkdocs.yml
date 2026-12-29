@@ -53,7 +53,7 @@ repo_url: https://github.com/bxirobotics/BXI_Wiki
 edit_uri: edit/main/docs/
 
 extra_css:
-  - stylesheets/extra.css
+  - stylesheets/extra.css?v=7104b02
 
 extra_javascript:
   - javascripts/locale-preference.js
