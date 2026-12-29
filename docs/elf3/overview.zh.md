@@ -34,7 +34,8 @@ title: 产品介绍
 | :--- | :--- |
 | **身高,宽度,厚度** | 1450 mm * 450 mm * 280 mm |
 | **大腿长,小腿长** | 320 mm, 320 mm |
-| **上臂长,下臂长** | 256 mm, 256 mm |
+| **上臂长** | 256 mm |
+| **下臂长** | 256 mm（不含手腕法兰），306 mm（含手腕法兰） |
 | **整机重量** | 约 38 kg |
 | **全身自由度** | 31，不含手 |
 | **关节电机** | BXI 中空行星系列 |
@@ -106,21 +107,46 @@ title: 产品介绍
 | **控制通信架构** | PCIE-CANFD, FPGA |
 | **系统控制频率** | >1000Hz |
 
+### 双 RK3588 方案
+
+该方案配备两颗 RK3588：一颗作为主控 CPU，另一颗使用片上 NPU，默认负责 AI 推理。
+
 ### 计算单元 - CPU
 
-| 项目 | 规格 |
-| :--- | :--- |
-| **CPU** | 第 13 代 Intel® Core™ i7-1370P |
-| **内核数** | 14（6 性能核 + 8 能效核） |
-| **线程数** | 20 |
-| **最大睿频频率** | 5.20 GHz |
-| **处理器基础功耗** | 28 W |
-| **最大睿频功耗** | 64 W |
-| **内存** | 16 GB DDR4 3200 MHz |
-| **存储** | 512 GB |
-| **GPU** | Intel® Iris® Xe Graphics（96 EU） |
-| **显卡最大动态频率** | 1.50 GHz |
-| **指令集** | 64-bit（SSE4.1 / SSE4.2 / AVX2） |
+<div class="cpu-versions" markdown="1">
+<section markdown="1">
+
+<a href="#nuc-specs"><strong>旧版</strong></a>
+
+#### NUC（旧版）规格 {#nuc-specs}
+
+<dl><dt>CPU</dt><dd>第 13 代 Intel® Core™ i7-1370P，最大睿频 5.20 GHz</dd></dl>
+<dl><dt>内核</dt><dd>14 核（6 性能核 + 8 能效核），20 线程</dd></dl>
+<dl><dt>架构</dt><dd>64 位，支持 SSE4.1、SSE4.2、AVX2</dd></dl>
+<dl><dt>GPU</dt><dd>Intel® Iris® Xe Graphics（96 EU），最高 1.50 GHz</dd></dl>
+<dl><dt>内存</dt><dd>16 GB DDR4 3200 MHz</dd></dl>
+<dl><dt>存储</dt><dd>512 GB</dd></dl>
+<dl><dt>CPU 功耗</dt><dd>基础功耗 28 W，最大睿频功耗 64 W</dd></dl>
+
+</section>
+<section markdown="1">
+
+<a href="#rk3588-specs"><strong>新版</strong></a>
+
+#### RK3588（新版）规格 {#rk3588-specs}
+
+<dl><dt>CPU</dt><dd>瑞芯微 RK3588（以下为单颗芯片规格）</dd></dl>
+<dl><dt>内核</dt><dd>8 核（4 × Cortex-A76 + 4 × Cortex-A55）</dd></dl>
+<dl><dt>架构</dt><dd>Arm 64 位</dd></dl>
+<dl><dt>GPU</dt><dd>Arm Mali-G610 MC4</dd></dl>
+<dl><dt>内存</dt><dd>支持 LPDDR4 / LPDDR4X / LPDDR5</dd></dl>
+<dl><dt>存储</dt><dd>支持 eMMC 5.1 / NVMe</dd></dl>
+<dl><dt>NPU 算力</dt><dd>6 TOPS（INT8）</dd></dl>
+
+</section>
+</div>
+
+[瑞芯微 RK3588 数据手册](https://www.rock-chips.com/uploads/pdf/2022.8.26/191/RK3588%20Brief%20Datasheet.pdf)
 
 ### 计算单元 - GPU
 | 项目 | 规格 |

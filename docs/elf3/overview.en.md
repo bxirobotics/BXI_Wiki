@@ -36,8 +36,8 @@ ELF 3 is a medium-sized humanoid robot developed in-house by BXI Robotics, stand
 | **Depth** | 280 mm |
 | **Thigh Length** | 320 mm |
 | **Shin Length** | 320 mm |
-| **Upper Arm Length** | 240 mm |
-| **Forearm Length** | 240 mm |
+| **Upper Arm Length** | 256 mm |
+| **Forearm Length** | 256 mm excluding the wrist flange, 306 mm including it |
 | **Total Weight** | ~38 kg |
 | **Arm Payload** | 5 kg extended (10 continuous cycles); 10 kg elbow-supported (10 continuous cycles) |
 | **Max Speed** | > 4 m/s (~13 km/h) |
@@ -121,21 +121,46 @@ Detailed motor specifications can be found in [Joint Actuator Modules](https://w
 
 ## Computing & Perception
 
+### Dual RK3588 Configuration
+
+This configuration uses two RK3588 chips. One serves as the main CPU. The other uses its onboard NPU for AI inference by default.
+
 ### Computing Unit - CPU
 
-| Item | Specification |
-| :--- | :--- |
-| **CPU** | 13th Gen Intel Core i7-1370P |
-| **Cores** | 14 (6 P-cores + 8 E-cores) |
-| **Threads** | 20 |
-| **Max Turbo Frequency** | 5.20 GHz |
-| **Processor Base Power** | 28 W |
-| **Max Turbo Power** | 64 W |
-| **Memory** | 16 GB DDR4 3200 MHz |
-| **Storage** | 512 GB |
-| **GPU** | Intel Iris Xe Graphics (96 EU) |
-| **GPU Max Dynamic Frequency** | 1.50 GHz |
-| **Instruction Set** | 64-bit (SSE4.1 / SSE4.2 / AVX2) |
+<div class="cpu-versions" markdown="1">
+<section markdown="1">
+
+<a href="#nuc-specs"><strong>Previous</strong></a>
+
+#### NUC specifications (previous version) {#nuc-specs}
+
+<dl><dt>CPU</dt><dd>13th Gen Intel Core i7-1370P, up to 5.20 GHz turbo</dd></dl>
+<dl><dt>Cores</dt><dd>14 cores (6 P-cores + 8 E-cores), 20 threads</dd></dl>
+<dl><dt>Architecture</dt><dd>64-bit with SSE4.1, SSE4.2 and AVX2</dd></dl>
+<dl><dt>GPU</dt><dd>Intel Iris Xe Graphics (96 EU), up to 1.50 GHz</dd></dl>
+<dl><dt>Memory</dt><dd>16 GB DDR4 3200 MHz</dd></dl>
+<dl><dt>Storage</dt><dd>512 GB</dd></dl>
+<dl><dt>CPU power</dt><dd>28 W base, 64 W maximum turbo</dd></dl>
+
+</section>
+<section markdown="1">
+
+<a href="#rk3588-specs"><strong>Current</strong></a>
+
+#### RK3588 specifications (current version) {#rk3588-specs}
+
+<dl><dt>CPU</dt><dd>Rockchip RK3588 (specifications per chip)</dd></dl>
+<dl><dt>Cores</dt><dd>8 cores (4 × Cortex-A76 + 4 × Cortex-A55)</dd></dl>
+<dl><dt>Architecture</dt><dd>64-bit Arm</dd></dl>
+<dl><dt>GPU</dt><dd>Arm Mali-G610 MC4</dd></dl>
+<dl><dt>Memory</dt><dd>Supports LPDDR4 / LPDDR4X / LPDDR5</dd></dl>
+<dl><dt>Storage</dt><dd>Supports eMMC 5.1 / NVMe</dd></dl>
+<dl><dt>NPU</dt><dd>6 TOPS (INT8)</dd></dl>
+
+</section>
+</div>
+
+[Rockchip RK3588 datasheet](https://www.rock-chips.com/uploads/pdf/2022.8.26/191/RK3588%20Brief%20Datasheet.pdf)
 
 ### Computing Unit - GPU
 
